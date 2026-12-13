@@ -1,0 +1,104 @@
+"""Publish a human-readable handoff from the committed run checkpoint."""
+
+import json
+from pathlib import Path
+import re
+
+from agentnexus.domain.errors import AgentNexusError
+from agentnexus.domain.models import RunRecord, TaskStatus, TestRun
+from agentnexus.workspace.files import HANDOFF_MARKER, HANDOFF_PATHS, owns_handoff, write_text_atomic
+from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY
+
+
+OUTPUT_EXCERPT_CHARS = 2000
+
+
+def write_handoff(workspace: GitWorkspace, record: RunRecord) -> Path:
+    for name in HANDOFF_PATHS:
+        try:
+            destination = workspace.managed_path(name)
+        except AgentNexusError:
+            continue
+        if not destination.exists() or owns_handoff(destination):
+            write_text_atomic(destination, _render(record), staging_directory=workspace.managed_path(STATE_DIRECTORY))
+            return destination
+    raise AgentNexusError("Both handoff locations contain existing work. The SQLite checkpoint is available.")
+
+
+def _render(record: RunRecord) -> str:
+    run = record.run
+    task = record.task
+    checkpoint = record.checkpoint
+    if task.status == TaskStatus.waiting_for_approval:
+        next_step = "Review the recorded result and the target worktree before approving."
+    elif task.status == TaskStatus.in_progress:
+        next_step = "Check whether the current process is still running before continuing from this checkpoint."
+    else:
+        next_step = "Resolve the recorded error and continue with the remaining steps."
+
+    return "\n".join([
+        HANDOFF_MARKER.rstrip(),
+        "# AgentNexus handoff",
+        "",
+        "## Task and goal",
+        f"\nTask `{task.id}` · Run `{run.id}` · Status `{task.status.value}`\n",
+        _code(task.goal),
+        "\n## Completed work\n",
+        _items(task.completed_steps),
+        "\n## Remaining work\n",
+        _items(checkpoint.remaining_steps),
+        "\n## Changed files\n",
+        _items(checkpoint.changed_paths),
+        "\n## Decisions\n",
+        "No decisions recorded.\n",
+        "## Tests and results\n",
+        _test_details(record.test_run),
+        "\n## Errors\n",
+        _code(run.error) if run.error is not None else "None.",
+        "\n## Git state\n",
+        f"- HEAD `{checkpoint.head}`",
+        f"- Fingerprint `{checkpoint.fingerprint.digest}`",
+        f"- Checkpoint `{checkpoint.id}`",
+        "\n## Next steps and constraints\n",
+        next_step,
+        f"\nProvider `{run.provider_id}` · Attempts `{run.attempts}` · Reported tokens `{run.tokens_used}`",
+        "",
+    ])
+
+
+def _test_details(result: TestRun | None) -> str:
+    if result is None:
+        return "No test execution recorded."
+    if result.finished_at is None:
+        outcome = "Test invocation started. No exit code has been recorded."
+    elif result.timed_out:
+        outcome = "Wall-clock budget exceeded."
+    elif result.exit_code is None:
+        outcome = "Test invocation ended without an exit code."
+    else:
+        outcome = f"Exit code `{result.exit_code}`."
+    return "\n".join([
+        "Command",
+        _code(json.dumps(result.command, ensure_ascii=False)),
+        outcome,
+        "\nStandard output\n",
+        _code(_excerpt(result.stdout)),
+        "\nStandard error\n",
+        _code(_excerpt(result.stderr)),
+    ])
+
+
+def _items(values: list[str]) -> str:
+    return _code("\n".join(values)) if values else "None."
+
+
+def _excerpt(output: str) -> str:
+    if len(output) <= OUTPUT_EXCERPT_CHARS:
+        return output or "(empty)"
+    return output[:OUTPUT_EXCERPT_CHARS] + "\n[Output excerpt. Full output is stored in SQLite.]"
+
+
+def _code(value: str) -> str:
+    size = max((len(match) for match in re.findall(r"`+", value)), default=2) + 1
+    fence = "`" * max(3, size)
+    return f"{fence}\n{value}\n{fence}"

@@ -1,6 +1,9 @@
 """Seed a target repository while preserving its existing files."""
 
 from agentnexus.domain.errors import AgentNexusError
+from agentnexus.harness.tools import AGENT_PERMISSIONS
+from agentnexus.workspace.config import CONFIG_NAME, CONFIG_TEMPLATE
+from agentnexus.workspace.files import HANDOFF_TEMPLATE, HANDOFF_TEMP_PREFIX
 from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY, STATE_FILES
 
 
@@ -10,38 +13,17 @@ DOCUMENTS = {
     "TASKS.md": "# Tasks\n\nUse `agentnexus run` to record a new task.\n",
     "PROGRESS.md": "# Progress\n\nNo progress entries yet.\n",
     "DECISIONS.md": "# Decisions\n\nNo decisions recorded yet.\n",
-    "HANDOFF.md": """# Handoff
-
-## Task and goal
-
-No handoff recorded yet.
-
-## Completed and remaining work
-
-## Changed files and decisions
-
-## Tests, results, and errors
-
-## Git state
-
-## Next steps and constraints
-""",
-    f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in STATE_FILES),
+    "HANDOFF.md": HANDOFF_TEMPLATE,
+    f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in (*STATE_FILES, f"{HANDOFF_TEMP_PREFIX}*")),
     f"{STATE_DIRECTORY}/providers.yaml": "providers:\n  - id: fake\n    kind: model\n",
-}
-
-ROLE_PERMISSIONS = {
-    "orchestrator": "[read, report]",
-    "backend": "[read, report, write]",
-    "qa": "[read, report, write]",
-    "reviewer": "[read, report]",
+    CONFIG_NAME: CONFIG_TEMPLATE,
 }
 
 
 def initialize_workspace(workspace: GitWorkspace) -> list[str]:
     manifests = {
-        f"{STATE_DIRECTORY}/agents/{role}.yaml": f"id: {role}\npermissions: {permissions}\n"
-        for role, permissions in ROLE_PERMISSIONS.items()
+        f"{STATE_DIRECTORY}/agents/{role}.yaml": f"id: {role}\npermissions: [{', '.join(sorted(permissions))}]\n"
+        for role, permissions in AGENT_PERMISSIONS.items()
     }
     workspace.managed_path(f"{STATE_DIRECTORY}/skills").mkdir(parents=True, exist_ok=True)
 

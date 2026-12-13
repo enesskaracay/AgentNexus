@@ -9,6 +9,7 @@ import subprocess
 
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.models import WorkspaceFingerprint
+from agentnexus.workspace.files import HANDOFF_PATHS, HANDOFF_TEMP_PREFIX, owns_handoff
 
 
 STATE_DIRECTORY = ".agentnexus"
@@ -52,18 +53,30 @@ class GitWorkspace:
         status = _git(
             self.root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"
         )
+        owned_reports = set()
+        for name in HANDOFF_PATHS:
+            try:
+                path = self.managed_path(name)
+            except AgentNexusError:
+                continue
+            if owns_handoff(path):
+                owned_reports.add(name)
+        excluded = STATE_PATHS | owned_reports
+        temporary_prefix = f"{STATE_DIRECTORY}/{HANDOFF_TEMP_PREFIX}"
         changes = {
             os.fsdecode(entry[3:]): entry[:2].decode("ascii")
             for entry in status.split(b"\0")
             if entry
         }
-        for path in STATE_PATHS:
-            changes.pop(path, None)
+        changes = {path: state for path, state in changes.items()
+                   if path not in excluded and not path.startswith(temporary_prefix)}
 
         listed = _git(self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-        paths = {os.fsdecode(entry) for entry in listed.split(b"\0") if entry} - STATE_PATHS
+        paths = {os.fsdecode(entry) for entry in listed.split(b"\0") if entry} - excluded
         files = {}
         for name in sorted(paths):
+            if name.startswith(temporary_prefix):
+                continue
             path = self.root / name
             if not path.parent.resolve().is_relative_to(self.root):
                 continue
@@ -73,7 +86,8 @@ class GitWorkspace:
                 with path.open("rb") as stream:
                     files[name] = hashlib.file_digest(stream, "sha256").hexdigest()
 
-        excluded_paths = [f":(exclude,literal){path}" for path in sorted(STATE_PATHS)]
+        excluded_paths = [f":(exclude,literal){path}" for path in sorted(excluded)]
+        excluded_paths.append(f":(exclude,glob){temporary_prefix}*")
         index = _git(self.root, "ls-files", "--stage", "-z", "--", ".", *excluded_paths)
         snapshot = json.dumps(
             {

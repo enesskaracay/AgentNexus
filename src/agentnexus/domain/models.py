@@ -22,6 +22,7 @@ class Permission(StrEnum):
     read = "read"
     report = "report"
     write = "write"
+    execute_tests = "execute_tests"
 
 
 REVIEWER_PERMISSIONS = frozenset({Permission.read, Permission.report})
@@ -132,6 +133,37 @@ class StepResult(BaseModel):
     summary: str = Field(min_length=1)
 
 
+class ModelReply(BaseModel):
+    """Adapter-reported usage and a proposal that still needs validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    output: object
+    tokens_used: int = Field(ge=0, strict=True)
+
+
+class RunLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_attempts: int = Field(default=2, ge=1, strict=True)
+    max_tokens: int = Field(default=8000, ge=1, strict=True)
+    max_wall_clock_seconds: float = Field(default=120, gt=0, allow_inf_nan=False, strict=True)
+
+
+class TestRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    command: list[str] = Field(min_length=1)
+    started_at: datetime
+    finished_at: datetime | None = None
+    exit_code: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    error: str | None = None
+
+
 class Run(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -139,9 +171,11 @@ class Run(BaseModel):
     task_id: str
     provider_id: str
     started_at: datetime
-    finished_at: datetime
+    finished_at: datetime | None
     result: StepResult | None = None
     error: str | None = None
+    attempts: int = Field(default=0, ge=0)
+    tokens_used: int = Field(default=0, ge=0)
 
 
 class RunRecord(BaseModel):
@@ -151,6 +185,7 @@ class RunRecord(BaseModel):
     run: Run
     transitions: list[TaskStatus]
     checkpoint: Checkpoint
+    test_run: TestRun | None = None
 
 
 def artifact_path(step: str) -> str:
