@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection as SqlConnection
 from sqlalchemy.pool import NullPool
 
 from agentnexus.domain.errors import AgentNexusError
+from agentnexus.domain.handoff import HandoffPackage, RunControl
 from agentnexus.domain.models import Checkpoint, ProviderAttempt, Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage
 
 
@@ -65,12 +66,57 @@ class SqliteRunStore:
                 {"id": record.run.id, "data": record.run.model_dump_json()},
             )
             _save_checkpoint(connection, record, sequence=latest.sequence + 1)
+            if record.task.status == TaskStatus.paused:
+                connection.execute(text("UPDATE run_controls SET pause_requested = 0 WHERE run_id = :id"),
+                                   {"id": record.run.id})
 
-    def load_run(self, run_id: str) -> RunRecord | None:
+    def load_run(self, run_id: str | None = None) -> RunRecord | None:
         self.require_database()
         with self.engine.connect() as connection:
             connection.exec_driver_sql("BEGIN")
-            return _load_run(connection, run_id)
+            if run_id is None:
+                run_id = _latest_id(connection)
+            return _load_run(connection, run_id) if run_id is not None else None
+
+    def history(self, limit: int) -> list[RunRecord]:
+        self.require_database()
+        with self.engine.connect() as connection:
+            connection.exec_driver_sql("BEGIN")
+            ids = connection.execute(text("SELECT id FROM runs ORDER BY rowid DESC LIMIT :limit"),
+                                     {"limit": limit}).scalars().all()
+            return [record for run_id in ids if (record := _load_run(connection, run_id)) is not None]
+
+    def control(self, run_id: str) -> RunControl:
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                text("SELECT pause_requested, next_provider FROM run_controls WHERE run_id = :id"), {"id": run_id},
+            ).one_or_none()
+            return RunControl() if row is None else RunControl.model_validate(dict(row._mapping))
+
+    def request_pause(self, run_id: str, requested: bool = True) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO run_controls (run_id, pause_requested) VALUES (:id, :requested)
+                ON CONFLICT (run_id) DO UPDATE SET pause_requested = excluded.pause_requested
+            """), {"id": run_id, "requested": requested})
+
+    def switch_provider(self, run_id: str, provider_id: str | None) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO run_controls (run_id, next_provider) VALUES (:id, :provider)
+                ON CONFLICT (run_id) DO UPDATE SET next_provider = excluded.next_provider
+            """), {"id": run_id, "provider": provider_id})
+
+    def save_handoff(self, package: HandoffPackage) -> HandoffPackage:
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO handoff_packages (id, run_id, checkpoint_id, data)
+                VALUES (:id, :run_id, :checkpoint_id, :data) ON CONFLICT (id) DO NOTHING
+            """), {"id": package.id, "run_id": package.run_id, "checkpoint_id": package.checkpoint_id,
+                    "data": package.model_dump_json()})
+            data = connection.execute(text("SELECT data FROM handoff_packages WHERE id = :id"),
+                                      {"id": package.id}).scalar_one()
+            return HandoffPackage.model_validate_json(data)
 
     @contextmanager
     def latest_for_projection(self) -> Iterator[RunRecord | None]:
@@ -78,9 +124,7 @@ class SqliteRunStore:
         self.require_database()
         with self.engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-            run_id = connection.execute(
-                text("SELECT run_id FROM checkpoints ORDER BY rowid DESC LIMIT 1")
-            ).scalar_one_or_none()
+            run_id = _latest_id(connection)
             yield _load_run(connection, run_id) if run_id is not None else None
 
     def require_database(self) -> None:
@@ -90,6 +134,10 @@ class SqliteRunStore:
 
 def _enable_foreign_keys(connection: Connection, _record: object) -> None:
     connection.execute("PRAGMA foreign_keys = ON").close()
+
+
+def _latest_id(connection: SqlConnection) -> str | None:
+    return connection.execute(text("SELECT run_id FROM checkpoints ORDER BY rowid DESC LIMIT 1")).scalar_one_or_none()
 
 
 def _save_checkpoint(connection: SqlConnection, record: RunRecord, sequence: int) -> None:
@@ -158,7 +206,9 @@ def _load_run(connection: SqlConnection, run_id: str) -> RunRecord | None:
             FROM runs
             JOIN tasks ON tasks.id = runs.task_id
             JOIN checkpoints ON checkpoints.run_id = runs.id
-            LEFT JOIN tool_invocations ON tool_invocations.run_id = runs.id
+            LEFT JOIN tool_invocations ON tool_invocations.id = (
+                SELECT id FROM tool_invocations WHERE run_id = runs.id ORDER BY rowid DESC LIMIT 1
+            )
             LEFT JOIN test_runs ON test_runs.id = tool_invocations.id
             WHERE runs.id = :id
             ORDER BY checkpoints.sequence DESC LIMIT 1

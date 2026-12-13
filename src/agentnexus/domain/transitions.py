@@ -10,18 +10,22 @@ ALLOWED: dict[TaskStatus, frozenset[TaskStatus]] = {
     TaskStatus.in_progress: frozenset(
         {
             TaskStatus.handoff_required,
+            TaskStatus.paused,
             TaskStatus.reviewing,
             TaskStatus.waiting_for_approval,
             TaskStatus.failed,
         }
     ),
     TaskStatus.handoff_required: frozenset(
-        {TaskStatus.in_progress, TaskStatus.reviewing, TaskStatus.failed}
+        {TaskStatus.in_progress, TaskStatus.paused, TaskStatus.reviewing, TaskStatus.failed}
     ),
-    TaskStatus.reviewing: frozenset({TaskStatus.waiting_for_approval, TaskStatus.failed}),
-    TaskStatus.waiting_for_approval: frozenset({TaskStatus.completed, TaskStatus.failed}),
-    TaskStatus.completed: frozenset(),
-    TaskStatus.failed: frozenset(),
+    TaskStatus.paused: frozenset({TaskStatus.in_progress, TaskStatus.handoff_required}),
+    TaskStatus.reviewing: frozenset({
+        TaskStatus.in_progress, TaskStatus.paused, TaskStatus.handoff_required, TaskStatus.waiting_for_approval, TaskStatus.failed,
+    }),
+    TaskStatus.waiting_for_approval: frozenset({TaskStatus.in_progress, TaskStatus.completed, TaskStatus.failed}),
+    TaskStatus.completed: frozenset({TaskStatus.in_progress}),
+    TaskStatus.failed: frozenset({TaskStatus.in_progress, TaskStatus.handoff_required}),
 }
 
 

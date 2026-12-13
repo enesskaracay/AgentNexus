@@ -14,8 +14,9 @@ from agentnexus.workspace.files import HANDOFF_PATHS, HANDOFF_TEMP_PREFIX, owns_
 
 STATE_DIRECTORY = ".agentnexus"
 STATE_DATABASE = "state.sqlite"
+LOCK_NAME = "run.lock"
 STATE_FILES = tuple(f"{STATE_DATABASE}{suffix}" for suffix in ("", "-journal", "-shm", "-wal"))
-STATE_PATHS = frozenset(f"{STATE_DIRECTORY}/{file}" for file in STATE_FILES)
+STATE_PATHS = frozenset(f"{STATE_DIRECTORY}/{file}" for file in (*STATE_FILES, LOCK_NAME))
 
 
 class GitWorkspace:
@@ -44,6 +45,10 @@ class GitWorkspace:
             if stat.S_ISLNK(info.st_mode) or is_junction:
                 raise AgentNexusError(f"A managed path cannot be a link or junction: {path}")
         return path
+
+    def diff_summary(self) -> str:
+        output = _git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--")
+        return output.decode("utf-8", errors="replace").strip()
 
     def capture(self) -> tuple[WorkspaceFingerprint, list[str]]:
         try:

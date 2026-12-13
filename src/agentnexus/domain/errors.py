@@ -9,6 +9,10 @@ class AgentNexusError(Exception):
     """Base error for harness control flow."""
 
 
+class ProviderUnavailable(AgentNexusError):
+    """The selected provider cannot start in the current environment."""
+
+
 class ProviderFailure(AgentNexusError):
     """An inference failure with sanitized metadata for the checkpoint."""
 
@@ -20,6 +24,7 @@ class ProviderFailure(AgentNexusError):
         usage: TokenUsage | None = None,
         model: str | None = None,
         request_id: str | None = None,
+        session_id: str | None = None,
         http_status: int | None = None,
         retry_after_seconds: float | None = None,
     ) -> None:
@@ -27,6 +32,7 @@ class ProviderFailure(AgentNexusError):
         self.usage = usage
         self.model = model
         self.request_id = request_id
+        self.session_id = session_id
         self.http_status = http_status
         self.retry_after_seconds = retry_after_seconds
         super().__init__(message)

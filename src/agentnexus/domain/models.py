@@ -16,6 +16,7 @@ TokenCount = Annotated[int, Field(ge=0, le=2**63 - 1, strict=True)]
 class TaskStatus(StrEnum):
     pending = "pending"
     in_progress = "in_progress"
+    paused = "paused"
     handoff_required = "handoff_required"
     reviewing = "reviewing"
     waiting_for_approval = "waiting_for_approval"
@@ -149,6 +150,7 @@ class ModelReply(BaseModel):
     output_tokens: TokenCount | None = None
     request_id: str | None = None
     model: str | None = None
+    session_id: str | None = None
 
 
 class ModelRequest(BaseModel):
@@ -197,6 +199,7 @@ class ProviderAttempt(BaseModel):
     status: Literal["in_progress", "succeeded", "failed"] = "in_progress"
     model: str | None = None
     request_id: str | None = None
+    session_id: str | None = None
     http_status: int | None = None
     retry_after_seconds: float | None = None
     error_code: ProviderErrorCode | None = None
@@ -224,6 +227,7 @@ class TestRun(BaseModel):
     stderr: str = ""
     timed_out: bool = False
     error: str | None = None
+    verified_digest: str | None = None
 
 
 class WorkflowTaskStatus(StrEnum):
@@ -251,6 +255,7 @@ class WorkflowPlan(BaseModel):
     id: Identifier
     orchestrator: Identifier
     tasks: list[WorkflowTask]
+    recipe_digest: str | None = None
 
 
 class Run(BaseModel):
@@ -267,6 +272,8 @@ class Run(BaseModel):
     attempts: int = Field(default=0, ge=0)
     tokens_used: int = Field(default=0, ge=0)
     workflow: WorkflowPlan | None = None
+    external_delta: ExternalDelta | None = None
+    approved_at: datetime | None = None
 
 
 class RunRecord(BaseModel):

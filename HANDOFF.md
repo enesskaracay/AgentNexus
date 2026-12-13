@@ -2,13 +2,22 @@
 
 ## Görev ve kapsam
 
-AgentNexus’u Cursor’un başlattığı mimariye göre aşama aşama geliştir. Kullanıcı, çalışma süresince sonraki ajanın devralabileceği güncel bir Markdown kaydı istedi ve Aşama 4’ün uygulanmasını onayladı.
+AgentNexus’u Cursor’un başlattığı mimariye göre aşama aşama geliştir. Kullanıcı, çalışma süresince sonraki ajanın devralabileceği güncel bir Markdown kaydı istedi ve Aşama 5’in uygulanmasını onayladı.
 
 Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_architecture_8a979b4b.plan.md>) tasarım referansıdır. Buradaki kayıt, çalışma alanında doğrulanan ilerlemeyi gösterir.
 
 ## Son doğrulanan durum
 
-**13 Aralık 2026 — Aşama 4 tamamlandı.** Kurulu CLI yerel bir Chat Completions uç noktasından yapılandırılmış çıktı aldı. Özet, deneme ve token kaydı SQLite ve hedef `HANDOFF.md` üzerinden okundu. Son regresyon koşusunda 43 test geçti.
+**13 Aralık 2026 — Aşama 5 tamamlandı.** Kesilen görev, aynı SQLite görev ve çalıştırma kimliğiyle devam etti. Kayıtlı model yanıtı kullanıldı. Kota sonrası sıradaki sağlayıcı seçildi, manuel paket dış değişikliği gösterdi ve onaylı anlık görüntüde `resume` aynı kaydı döndürdü. Son regresyon koşusunda 50 test geçti.
+
+## Aşama 5 değişiklikleri
+
+- [Devam akışı](src/agentnexus/application/run.py) ve [checkpoint karşılaştırması](src/agentnexus/application/continuation.py), doğrulanmış model yanıtını ve tamamlanmış adımları aynı run içinde kullanıyor. Çalışma ağacı veya test komutu değişirse doğrulama yeniden çalışıyor. Mevcut Backend ve QA düzenlemeleri korunuyor.
+- [Çalışma alanı kilidi](src/agentnexus/workspace/lease.py) aynı anda tek yürütücüyü kabul ediyor. `pause` etkin çalışmaya SQLite üzerinden istek bırakıyor ve yürütücü son kalıcı adım sınırında duruyor. `resume` bekleyen işlemleri sürdürüyor.
+- [Sağlayıcı geçişi](src/agentnexus/interfaces/continuation.py) kota ve uygun hata sınıflarında yapılandırılmış profilleri sırayla yokluyor. `switch-provider` sıradaki model isteğinin seçimini kaydediyor. Token kullanımı tüm geçişlerde birikimli. Otomatik geçiş aynı komutun kalan süre bütçesini kullanıyor. Elle devam yeni bir süre penceresi açıyor.
+- `handoff` mevcut hedef Git durumunu son checkpoint’le karşılaştırıyor. SQLite’a kaydedilen paket HEAD, değişen yollar, biten ve kalan işler, test kanıtı, düzenleme sınırları ve kopyalanabilir devam metni içeriyor. Hedefte kullanıcıya ait `HANDOFF.md` varsa çıktı `.agentnexus/HANDOFF.md` altına yazılıyor.
+- [Codex adaptörü](src/agentnexus/coding_tools/codex.py) yeni CLI çalışmasında JSONL ve yapılandırılmış çıktı kullanıyor. Yalnız aynı profilin kayıtlı oturum kimliği varsa `exec resume` çağırıyor. Codex değerlendirmesi salt okunur. Dosya değişiklikleri AgentNexus’un görev yollarıyla sınırlandırdığı iş akışından yürütülüyor. Kurulu `0.177.4` CLI’ın yardım çıktısı gerekli seçenekleri doğruladı. Bu ortamda `login status` kullanıcı dizinini bulamadı ve canlı çağrı yerine subprocess dublörü kullanıldı. [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive)
+- [SQLite 0004](src/agentnexus/memory/migrations/versions/0004_handoff.py) kontrol isteklerini ve paketleri kalıcı hale getiriyor, yeniden doğrulama sırasında önceki test çalıştırmalarını saklıyor. `review` Git değişiklik özetini ve kanıtı gösteriyor, `approve` güncel anlık görüntüyü `completed` olarak işaretliyor. `status` ve `history` çalıştırma kimliğini ve son durumu gösteriyor.
 
 ## Aşama 4 değişiklikleri
 
@@ -42,6 +51,23 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 - [SQLite kayıt katmanı](src/agentnexus/memory/sqlite.py) ve [ilk Alembic migrasyonu](src/agentnexus/memory/migrations/versions/0001_kernel.py) görev, çalıştırma, durum geçişleri ve checkpoint’i tek işlemde saklıyor. Son yazım başarısız olursa bu işleme ait kayıtlar geri alınıyor.
 
 ## Çalıştırma ve doğrulama
+
+Devam komutlarında `[RUN_ID]` verilmezse son checkpoint alınan çalışma seçilir. `pause` isteği, etkin çalışmayı bir sonraki checkpoint’te durdurur. `handoff` çıktısındaki `prompt` başka bir araca verilebilecek devam metnidir.
+
+```powershell
+.\.venv\Scripts\agentnexus.exe status --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe pause --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe handoff --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe switch-provider fake --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe resume --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe review --workspace 'C:\hedef-repo'
+.\.venv\Scripts\agentnexus.exe approve --workspace 'C:\hedef-repo'
+```
+
+Codex seçimini etkinleştirmek için hedef `.agentnexus/providers.yaml` içindeki `providers` listesine `id: codex` ve `kind: codex` olan bir profil ekle. `resume --provider codex` mevcut yerel CLI oturumunu ve izin desteğini yoklar. Manuel yol için `resume --provider manual` paketi yayımlar.
+
+- Son regresyon koşusu `50 passed in 133.11s` sonucunu verdi. [Devralma testleri](tests/test_handoff.py) aktif duraklatma, önceki yanıtın kullanılması, dış düzenlemeyi koruma, kota geçişi, onay sonrası yeniden doğrulama ve Codex oturum kimliğini doğruladı. Anahtarsız TaskFlow demosu ayrıca `5 passed in 0.03s` verdi.
+- Kurulu `agentnexus.exe` ile geçici Git deposunda manuel paket, sağlayıcı seçimi, aynı run kimliğiyle devam, inceleme, onay ve tekrar `resume` denendi. `0003` şemasından yükseltmede eski checkpoint ve test çıktısı doğrulandı. Wheel içinde Codex adaptörü ve `0004_handoff` migrasyonu yer alıyor. `git diff --check` ve `pip check` temiz.
 
 Hedef `.agentnexus/providers.yaml` dosyası için örnek liste. Kullanacağın modelin kimliğini ve API temel adresini ayarla. OpenAI profili `OPENAI_API_KEY` ortam değişkenini okur. Yerel profil, kurulu bir Ollama modeli ve çalışan yerel uç bekler. [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Ollama uyumluluğu](https://docs.ollama.com/api/openai-compatibility)
 
@@ -105,12 +131,12 @@ command = ["python", "-m", "pytest", "-q"]
 
 ## Git durumu ve dikkat noktaları
 
-- Proje klasörü `C:\Users\EXCALIBUR\Desktop\AgentNexus`. Aşama 4 başlangıcında `main`, `5074900` commit’indeydi ve çalışma ağacı temizdi. Aşama 4 değişiklikleri yerel çalışma ağacında. Uçtan uca doğrulamalar ayrı geçici Git depolarında yapıldı.
+- Proje klasörü `C:\Users\EXCALIBUR\Desktop\AgentNexus`. Aşama 5 başlangıcında `main`, `cc2fe0d` commit’indeydi ve çalışma ağacı temizdi. Aşama 5 değişiklikleri yerel çalışma ağacında. Uçtan uca doğrulamalar ayrı geçici Git depolarında yapıldı.
 - Bu dosya AgentNexus geliştirme devrini taşır. Ürünün hedef Git deposunda oluşturduğu Markdown, o hedefteki son çalıştırmayı taşır.
 
 ## Sıradaki adım
 
-Aşama 5’te `handoff`, `pause` / `resume` ve `switch-provider` akışlarını kalıcı checkpoint’e bağla. Önce `handoff_required` ve kesilmiş `in_progress` kayıtlarını kullanarak kalan adımı ve çalışma ağacı farkını doğrula. Git tabanını, tamamlanan adımları ve kayıtlı model sonucunu devralma paketine taşı. Uygun sağlayıcı seçimi, manuel paket ve Codex adaptörü bu iş akışı üzerine eklenir. Önceki çalıştırmaların token defterini koru.
+Mimari planın Aşama 6 bölümü, ek coding CLI adaptörlerini ve ajan becerilerini kapsıyor. Yeni bir adaptörü mevcut hazır olma yoklaması, aynı araçta devam ve çapraz araç için paket sözleşmeleri üzerinden ekle. Anahtarsız TaskFlow ve kesinti regresyonlarını koru.
 
 ## Güncelleme kuralı
 

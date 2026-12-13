@@ -5,7 +5,7 @@ from agentnexus.harness.tools import AGENT_PERMISSIONS
 from agentnexus.providers.config import PROVIDERS_NAME, PROVIDERS_TEMPLATE
 from agentnexus.workspace.config import CONFIG_NAME, CONFIG_TEMPLATE
 from agentnexus.workspace.files import HANDOFF_TEMPLATE, HANDOFF_TEMP_PREFIX
-from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY, STATE_FILES
+from agentnexus.workspace.git import GitWorkspace, LOCK_NAME, STATE_DIRECTORY, STATE_FILES
 
 
 DOCUMENTS = {
@@ -15,7 +15,7 @@ DOCUMENTS = {
     "PROGRESS.md": "# Progress\n\nNo progress entries yet.\n",
     "DECISIONS.md": "# Decisions\n\nNo decisions recorded yet.\n",
     "HANDOFF.md": HANDOFF_TEMPLATE,
-    f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in (*STATE_FILES, f"{HANDOFF_TEMP_PREFIX}*")),
+    f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in (*STATE_FILES, LOCK_NAME, f"{HANDOFF_TEMP_PREFIX}*")),
     PROVIDERS_NAME: PROVIDERS_TEMPLATE,
     CONFIG_NAME: CONFIG_TEMPLATE,
 }

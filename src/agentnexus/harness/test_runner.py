@@ -4,11 +4,11 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 from tempfile import TemporaryFile
 
 from agentnexus.domain.models import TestRun
+from agentnexus.harness.process import stop_process
 
 
 def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestRun:
@@ -39,9 +39,9 @@ def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestR
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     error = "Test command exceeded the wall-clock budget."
-                    _stop_process(process)
+                    stop_process(process)
                 except KeyboardInterrupt:
-                    _stop_process(process)
+                    stop_process(process)
                     raise
         except (OSError, ValueError) as exc:
             error = str(exc)
@@ -56,28 +56,3 @@ def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestR
             "timed_out": timed_out,
             "error": error,
         })
-
-
-def _stop_process(process: subprocess.Popen[bytes]) -> None:
-    if os.name == "nt":
-        if process.poll() is None:
-            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
-            try:
-                subprocess.run(
-                    [str(taskkill), "/PID", str(process.pid), "/T", "/F"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=2,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            if process.poll() is None:
-                process.kill()
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    process.wait()

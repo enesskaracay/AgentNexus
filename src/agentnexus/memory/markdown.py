@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from agentnexus.domain.errors import AgentNexusError
+from agentnexus.domain.handoff import HandoffPackage
 from agentnexus.domain.models import RunRecord, TaskStatus, TestRun
 from agentnexus.workspace.files import HANDOFF_MARKER, HANDOFF_PATHS, owns_handoff, write_text_atomic
 from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY
@@ -13,14 +14,17 @@ from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY
 OUTPUT_EXCERPT_CHARS = 2000
 
 
-def write_handoff(workspace: GitWorkspace, record: RunRecord) -> Path:
+def write_handoff(workspace: GitWorkspace, record: RunRecord, package: HandoffPackage | None = None) -> Path:
     for name in HANDOFF_PATHS:
         try:
             destination = workspace.managed_path(name)
         except AgentNexusError:
             continue
         if not destination.exists() or owns_handoff(destination):
-            write_text_atomic(destination, _render(record), staging_directory=workspace.managed_path(STATE_DIRECTORY))
+            content = _render(record)
+            if package is not None:
+                content += _render_package(package, name)
+            write_text_atomic(destination, content, staging_directory=workspace.managed_path(STATE_DIRECTORY))
             return destination
     raise AgentNexusError("Both handoff locations contain existing work. The SQLite checkpoint is available.")
 
@@ -35,6 +39,10 @@ def _render(record: RunRecord) -> str:
         next_step = "Check whether the current process is still running before continuing from this checkpoint."
     elif task.status == TaskStatus.handoff_required:
         next_step = "Use this checkpoint to continue once the provider limit is resolved."
+    elif task.status == TaskStatus.paused:
+        next_step = "Resume the run when ready to continue the remaining steps."
+    elif task.status == TaskStatus.completed:
+        next_step = "The recorded working tree was approved."
     else:
         next_step = "Resolve the recorded error and continue with the remaining steps."
 
@@ -74,6 +82,27 @@ def _render(record: RunRecord) -> str:
         f"\nProvider `{run.provider_id}` · Attempts `{run.attempts}` · Reported tokens `{run.tokens_used}`",
         "",
     ])
+    return "\n".join(lines)
+
+
+def _render_package(package: HandoffPackage, path: str) -> str:
+    lines = [
+        "\n## Continuation package\n",
+        f"Package `{package.id}` · Checkpoint `{package.checkpoint_id}`",
+        f"\nSaved HEAD `{package.base_head}` · Current HEAD `{package.current_head}`",
+        f"\nObserved fingerprint `{package.fingerprint}`",
+        "\nCurrent dirty paths\n", _items(package.dirty_paths),
+        "\nRemaining task paths\n", _items(package.assigned_paths),
+        "\nProtected paths\n", _items(package.protected_paths),
+        "\nRecorded decisions and outcomes\n", _items(package.decisions),
+    ]
+    if package.external_delta is not None:
+        updates = [f"{item.change} {item.path}" for item in package.external_delta.changes]
+        lines.extend(["\nObserved external changes\n", _items(updates)])
+    if package.test_command:
+        evidence = "matches the observed files" if package.test_current else "needs revalidation before approval"
+        lines.append(f"\nRecorded test evidence {evidence}.")
+    lines.extend(["\nNext step\n", package.next_step, "\nCopyable continuation prompt\n", _code(package.continuation_prompt(path)), ""])
     return "\n".join(lines)
 
 

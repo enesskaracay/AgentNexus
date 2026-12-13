@@ -14,11 +14,12 @@ from agentnexus.domain.ports import BudgetedModelProvider, ModelProvider
 
 
 class BudgetGuard:
-    def __init__(self, limits: RunLimits) -> None:
+    def __init__(self, limits: RunLimits, attempts: list[ProviderAttempt] | None = None, tokens_used: int = 0) -> None:
         self.limits = limits
         self.deadline = monotonic() + limits.max_wall_clock_seconds
-        self.provider_attempts: list[ProviderAttempt] = []
-        self.tokens_used = 0
+        self.provider_attempts = list(attempts or ())
+        self.prior_attempts = len(self.provider_attempts)
+        self.tokens_used = tokens_used
 
     @property
     def attempts(self) -> int:
@@ -39,7 +40,7 @@ class BudgetGuard:
         on_attempt: Callable[[StepResult | None], None] | None = None,
     ) -> StepResult:
         max_attempts = min(self.limits.max_attempts, 2)
-        while self.attempts < max_attempts:
+        while self.attempts - self.prior_attempts < max_attempts:
             available = self.limits.max_tokens - self.tokens_used
             if available <= 0:
                 raise ProviderFailure(
@@ -58,7 +59,7 @@ class BudgetGuard:
                 if isinstance(provider, BudgetedModelProvider):
                     response = provider.complete_with_limits(ModelRequest(
                         goal=goal, step=step, timeout_seconds=timeout, remaining_tokens=available,
-                        correction=attempt.sequence > 1,
+                        correction=attempt.sequence > self.prior_attempts + 1,
                     ))
                 else:
                     response = provider.complete(goal, step)
@@ -71,6 +72,7 @@ class BudgetGuard:
                         )
                     attempt.model = response.model
                     attempt.request_id = response.request_id
+                    attempt.session_id = response.session_id
                     output = response.output
                 self._model_timeout()
                 result = StepResult.model_validate(output)
@@ -85,6 +87,7 @@ class BudgetGuard:
                 attempt.usage = exc.usage or attempt.usage
                 attempt.model = exc.model or attempt.model
                 attempt.request_id = exc.request_id or attempt.request_id
+                attempt.session_id = exc.session_id or attempt.session_id
                 attempt.http_status = exc.http_status
                 attempt.retry_after_seconds = exc.retry_after_seconds
             except AgentNexusError as exc:
@@ -106,9 +109,9 @@ class BudgetGuard:
                 return result
             if error.code != ProviderErrorCode.invalid_output:
                 raise error
-            if self.attempts == max_attempts:
+            if self.attempts - self.prior_attempts == max_attempts:
                 raise ProviderFailure(
-                    error.code, f"Invalid provider output after {self.attempts} attempt(s): {error}",
+                    error.code, f"Invalid provider output after {max_attempts} attempt(s): {error}",
                 ) from error
 
         raise ProviderFailure(ProviderErrorCode.budget_exhausted, "Provider attempt budget exhausted.")

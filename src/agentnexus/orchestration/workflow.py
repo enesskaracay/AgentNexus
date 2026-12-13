@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
+from hashlib import sha256
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -76,7 +77,8 @@ def load_workflow(
             id=step.id, actor=actor, kind=step.kind, depends_on=step.depends_on, writable_paths=writable_paths,
         ))
 
-    plan = WorkflowPlan(id=recipe.id, orchestrator=recipe.orchestrator, tasks=tasks)
+    digest = sha256(recipe.model_dump_json().encode("utf-8")).hexdigest()
+    plan = WorkflowPlan(id=recipe.id, orchestrator=recipe.orchestrator, tasks=tasks, recipe_digest=digest)
     return PlannedWorkflow(plan=plan, stages=tuple(stages))
 
 

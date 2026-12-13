@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from agentnexus.domain.errors import AgentNexusError
+from agentnexus.coding_tools.codex import CodexCli, CodexContinuation
+from agentnexus.domain.errors import AgentNexusError, ProviderUnavailable
+from agentnexus.domain.handoff import HandoffPackage
 from agentnexus.domain.models import Identifier
 from agentnexus.domain.ports import ModelProvider
 from agentnexus.providers.fake import FakeProvider
@@ -25,6 +27,8 @@ PROVIDERS_TEMPLATE = """providers:
   #   base_url: https://api.openai.com/v1
   #   model: your-model-id
   #   api_key_env: OPENAI_API_KEY
+  # - id: codex
+  #   kind: codex
 """
 
 
@@ -60,7 +64,14 @@ class CompatibleProfile(BaseModel):
         return value.rstrip("/")
 
 
-Profile = Annotated[FakeProfile | CompatibleProfile, Field(discriminator="kind")]
+class CodexProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Identifier
+    kind: Literal["codex"]
+
+
+Profile = Annotated[FakeProfile | CompatibleProfile | CodexProfile, Field(discriminator="kind")]
 
 
 class ProviderConfig(BaseModel):
@@ -69,8 +80,8 @@ class ProviderConfig(BaseModel):
     providers: list[Profile]
 
 
-def load_profiles(workspace: GitWorkspace) -> dict[str, FakeProfile | CompatibleProfile]:
-    profiles: dict[str, FakeProfile | CompatibleProfile] = {"fake": FakeProfile(id="fake", kind="model")}
+def load_profiles(workspace: GitWorkspace) -> dict[str, FakeProfile | CompatibleProfile | CodexProfile]:
+    profiles: dict[str, FakeProfile | CompatibleProfile | CodexProfile] = {"fake": FakeProfile(id="fake", kind="model")}
     path = workspace.managed_path(PROVIDERS_NAME)
     try:
         config = read_yaml(path, ProviderConfig)
@@ -80,16 +91,22 @@ def load_profiles(workspace: GitWorkspace) -> dict[str, FakeProfile | Compatible
     if len({profile.id for profile in config.providers}) != len(config.providers):
         raise AgentNexusError(f"Duplicate provider ids in {PROVIDERS_NAME}.")
     for profile in config.providers:
-        if isinstance(profile, CompatibleProfile) and profile.id == "fake":
+        if not isinstance(profile, FakeProfile) and profile.id == "fake":
             raise AgentNexusError("The built-in provider id 'fake' is reserved.")
+        if profile.id == "manual":
+            raise AgentNexusError("The handoff provider id 'manual' is reserved.")
         profiles[profile.id] = profile
     return profiles
 
 
-def select_provider(workspace: GitWorkspace, provider_id: str) -> ModelProvider:
+def select_provider(
+    workspace: GitWorkspace, provider_id: str, *, package: HandoffPackage | None = None, session_id: str | None = None,
+) -> ModelProvider:
     if provider_id == "fake":
         return FakeProvider()
     profile = load_profiles(workspace).get(provider_id)
+    if isinstance(profile, CodexProfile):
+        return CodexContinuation(CodexCli(workspace.root, profile.id), package, session_id)
     if not isinstance(profile, CompatibleProfile):
         raise AgentNexusError(f"Unknown inference provider '{provider_id}'.")
 
@@ -104,7 +121,7 @@ def select_provider(workspace: GitWorkspace, provider_id: str) -> ModelProvider:
             raise AgentNexusError("A provider with a credential needs HTTPS or a loopback endpoint.")
         api_key = os.environ.get(key_env, "").strip()
         if not api_key:
-            raise AgentNexusError(f"Provider '{provider_id}' requires the {key_env} environment variable.")
+            raise ProviderUnavailable(f"Provider '{provider_id}' requires the {key_env} environment variable.")
         if any(not 32 <= ord(char) <= 126 for char in api_key):
             raise AgentNexusError(f"Provider '{provider_id}' has an invalid bearer credential in {key_env}.")
     return OpenAICompatibleProvider(

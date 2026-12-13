@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from agentnexus.application.continuation import can_reuse_result, external_delta, prepare_remaining, requires_tests
 from agentnexus.domain.errors import AgentNexusError, ProviderFailure
 from agentnexus.domain.models import (
-    Checkpoint, ProviderErrorCode, Run, RunLimits, RunRecord, StepResult, Task, TaskStatus, TestRun, WorkflowTaskStatus,
+    Checkpoint, ProviderErrorCode, Run, RunLimits, RunRecord, StepResult, Task, TaskStatus, TestRun, WorkflowPlan,
+    WorkflowTaskStatus, WorkspaceFingerprint,
 )
 from agentnexus.domain.ports import BudgetedModelProvider, ModelProvider, RunStore, TestTool, Workspace
 from agentnexus.domain.transitions import transition
@@ -25,6 +27,7 @@ def run_goal(
     tests: TestTool | None = None,
     workflow: PlannedWorkflow | None = None,
     on_checkpoint: Callable[[], None] | None = None,
+    stop_requested: Callable[[str], bool] | None = None,
 ) -> RunRecord:
     goal = goal.strip()
     if not goal:
@@ -32,10 +35,8 @@ def run_goal(
 
     plan = workflow.plan.model_copy(deep=True) if workflow is not None else None
     if plan is None:
-        model_step = "analyze_goal"
-        steps = [model_step] if tests is None else [model_step, "run_tests"]
+        steps = ["analyze_goal"] if tests is None else ["analyze_goal", "run_tests"]
     else:
-        model_step = "plan_workflow"
         steps = [item.id for item in plan.tasks]
     budget = BudgetGuard(limits or RunLimits())
     initial_status = transition(TaskStatus.pending, TaskStatus.in_progress)
@@ -49,26 +50,109 @@ def run_goal(
         transitions=[TaskStatus.pending, initial_status],
         checkpoint=_capture(workspace, task),
     )
-    active = _ActiveRun(record, workspace, store, budget, on_checkpoint)
+    active = _ActiveRun(record, workspace, store, budget, on_checkpoint, stop_requested)
     active.start()
+    return _drive(active, provider, workflow, tests)
 
+
+def resume_goal(
+    record: RunRecord,
+    workspace: Workspace,
+    provider: ModelProvider | None,
+    store: RunStore,
+    *,
+    limits: RunLimits,
+    tests: TestTool | None,
+    workflow: PlannedWorkflow | None,
+    on_checkpoint: Callable[[], None] | None = None,
+    stop_requested: Callable[[str], bool] | None = None,
+) -> RunRecord:
+    command = tests.command if tests is not None else ()
+    fingerprint, dirty_paths = workspace.capture()
+    if can_reuse_result(record, fingerprint, command):
+        return record
+    if requires_tests(record) and tests is None:
+        raise AgentNexusError("Restore the configured test command before continuing this run.")
+    _verify_plan(record.run.workflow, workflow)
+    if provider is None and record.run.result is None:
+        raise AgentNexusError("Continuing the unfinished model step needs a provider.")
+
+    record = record.model_copy(deep=True)
+    prepare_remaining(record, fingerprint, command)
+    adapter_id = provider.id if provider is not None else record.run.provider_id
+    delta = external_delta(record, fingerprint, adapter_id)
+    if delta is not None:
+        record.run.external_delta = delta
+    if provider is not None and record.run.result is None:
+        record.run.provider_id = provider.id
+    record.run.finished_at = None
+    record.run.error = None
+    record.run.provider_error = None
+    record.run.approved_at = None
+    budget = BudgetGuard(limits, record.provider_attempts, record.run.tokens_used)
+    active = _ActiveRun(record, workspace, store, budget, on_checkpoint, stop_requested)
+    if record.task.status != TaskStatus.in_progress:
+        active.change_status(TaskStatus.in_progress)
+    active.checkpoint(Checkpoint(
+        id=uuid4().hex, task_id=record.task.id, head=fingerprint.head, fingerprint=fingerprint,
+        remaining_steps=list(record.task.remaining_steps), changed_paths=dirty_paths,
+    ), check_pause=False)
+    return _drive(active, provider, workflow, tests)
+
+
+def _verify_plan(saved: WorkflowPlan | None, workflow: PlannedWorkflow | None) -> None:
+    if saved is None:
+        if workflow is not None:
+            raise AgentNexusError("The run was started without a workflow plan.")
+        return
+    if workflow is None or saved.id != workflow.plan.id or saved.orchestrator != workflow.plan.orchestrator:
+        raise AgentNexusError("The saved workflow plan is unavailable. Use the handoff to continue manually.")
+    current = workflow.plan
+    if saved.recipe_digest is not None and saved.recipe_digest != current.recipe_digest:
+        raise AgentNexusError("The workflow recipe changed. Restore it or use the handoff to continue manually.")
+    exclude = {"status", "summary"}
+    if [task.model_dump(exclude=exclude) for task in saved.tasks] != [task.model_dump(exclude=exclude) for task in current.tasks]:
+        raise AgentNexusError("The workflow task assignments changed. Use the handoff to continue manually.")
+
+
+class _PauseRequested(Exception):
+    """Cooperative stop after a durable checkpoint."""
+
+
+def _drive(
+    active: "_ActiveRun",
+    provider: ModelProvider | None,
+    workflow: PlannedWorkflow | None,
+    tests: TestTool | None,
+) -> RunRecord:
+    record = active.record
+    paused = False
     try:
-        on_attempt = active.provider_checkpoint if isinstance(provider, BudgetedModelProvider) else None
-        record.run.result = budget.complete(provider, goal, model_step, on_attempt=on_attempt)
-        if workflow is not None and plan is not None:
+        active.check_pause()
+        if record.run.result is None:
+            if provider is None:
+                raise AgentNexusError("Continuing the unfinished model step needs a provider.")
+            model_step = "plan_workflow" if workflow is not None else "analyze_goal"
+            on_attempt = active.provider_checkpoint if isinstance(provider, BudgetedModelProvider) else None
+            record.run.result = active.budget.complete(provider, record.task.goal, model_step, on_attempt=on_attempt)
+        if workflow is not None:
             _execute_workflow(active, workflow, tests)
         else:
-            active.complete_step()
-            if tests is not None:
+            if "analyze_goal" in record.task.remaining_steps:
+                active.complete_step()
+            if "run_tests" in record.task.remaining_steps:
                 active.verify(tests)
                 active.complete_step()
+        active.check_pause()
+    except _PauseRequested:
+        paused = True
     except ProviderFailure as exc:
         record.run.provider_error = exc.code
         active.record_error(str(exc))
     except (AgentNexusError, OSError) as exc:
         active.record_error(str(exc))
 
-    active.finish()
+    active.finish(paused=paused)
     return record
 
 
@@ -76,6 +160,8 @@ def _execute_workflow(active: "_ActiveRun", workflow: PlannedWorkflow, tests: Te
     plan = active.record.run.workflow
     assert plan is not None
     for task, stage in zip(plan.tasks, workflow.stages, strict=True):
+        if task.status == WorkflowTaskStatus.completed:
+            continue
         task.status = WorkflowTaskStatus.in_progress
         try:
             active.budget.remaining_seconds()
@@ -104,6 +190,7 @@ class _ActiveRun:
     store: RunStore
     budget: BudgetGuard
     on_checkpoint: Callable[[], None] | None
+    stop_requested: Callable[[str], bool] | None
 
     def start(self) -> None:
         self.store.save_run(self.record)
@@ -117,6 +204,11 @@ class _ActiveRun:
     def complete_step(self) -> None:
         task = self.record.task
         task.completed_steps.append(task.remaining_steps.pop(0))
+
+    def check_pause(self) -> None:
+        if self.record.task.status in (TaskStatus.in_progress, TaskStatus.reviewing):
+            if self.stop_requested is not None and self.stop_requested(self.record.run.id):
+                raise _PauseRequested
 
     def verify(self, tests: TestTool | None) -> None:
         if tests is None:
@@ -133,6 +225,7 @@ class _ActiveRun:
         if result.exit_code != 0:
             raise AgentNexusError(f"Test command failed with exit code {result.exit_code}.")
         self.budget.remaining_seconds()
+        result.verified_digest = self.workspace.capture()[0].digest
 
     def record_error(self, message: str) -> None:
         run = self.record.run
@@ -142,7 +235,7 @@ class _ActiveRun:
             test.finished_at = datetime.now(UTC)
             test.error = message
 
-    def finish(self) -> None:
+    def finish(self, *, paused: bool = False) -> None:
         try:
             capture = _capture(self.workspace, self.record.task)
         except (AgentNexusError, OSError) as exc:
@@ -150,17 +243,19 @@ class _ActiveRun:
             capture = self.record.checkpoint.model_copy(update={
                 "id": uuid4().hex, "remaining_steps": list(self.record.task.remaining_steps),
             })
-        if self.record.run.provider_error in (ProviderErrorCode.quota_exhausted, ProviderErrorCode.rate_limited):
+        if paused:
+            status = TaskStatus.paused
+        elif self.record.run.provider_error in (ProviderErrorCode.quota_exhausted, ProviderErrorCode.rate_limited):
             status = TaskStatus.handoff_required
         elif self.record.run.error is None:
             status = TaskStatus.waiting_for_approval
         else:
             status = TaskStatus.failed
         self.change_status(status)
-        self.record.run.finished_at = datetime.now(UTC)
+        self.record.run.finished_at = None if paused else datetime.now(UTC)
         self.checkpoint(capture)
 
-    def checkpoint(self, capture: Checkpoint | None = None) -> None:
+    def checkpoint(self, capture: Checkpoint | None = None, *, check_pause: bool = True) -> None:
         previous = self.record.checkpoint.id
         next_checkpoint = capture or _capture(self.workspace, self.record.task)
         self.record.run.attempts = self.budget.attempts
@@ -170,6 +265,8 @@ class _ActiveRun:
         self.record.checkpoint = next_checkpoint
         if self.on_checkpoint is not None:
             self.on_checkpoint()
+        if check_pause:
+            self.check_pause()
 
     def provider_checkpoint(self, result: StepResult | None) -> None:
         if result is not None:
