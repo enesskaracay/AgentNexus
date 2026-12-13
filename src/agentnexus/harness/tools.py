@@ -17,7 +17,14 @@ AGENT_PERMISSIONS = {
     "reviewer": REVIEWER_PERMISSIONS,
 }
 ROLE_PERMISSIONS = AGENT_PERMISSIONS | {"harness": frozenset({Permission.execute_tests})}
+AGENT_TOOL_PERMISSIONS = frozenset({Permission.read, Permission.report, Permission.write})
 MANAGED_CONTEXT_FILES = {"tasks.md", "progress.md", "decisions.md", "handoff.md"}
+
+
+def validate_agent_permissions(role: str, permissions: frozenset[Permission]) -> None:
+    allowed = AGENT_PERMISSIONS.get(role, AGENT_TOOL_PERMISSIONS)
+    if role == "harness" or not permissions <= allowed:
+        raise AgentNexusError(f"Manifest permissions exceed the allowed tools for '{role}'.")
 
 
 class ToolGateway:
@@ -26,13 +33,18 @@ class ToolGateway:
         workspace: GitWorkspace,
         role: str,
         *,
+        permissions: frozenset[Permission] | None = None,
         writable_paths: tuple[str, ...] = (),
         test_command: tuple[str, ...] = (),
     ) -> None:
-        if role not in ROLE_PERMISSIONS:
-            raise AgentNexusError(f"Unknown tool permission profile: {role}")
+        if permissions is None:
+            if role not in ROLE_PERMISSIONS:
+                raise AgentNexusError(f"Unknown tool permission profile: {role}")
+            permissions = ROLE_PERMISSIONS[role]
+        else:
+            validate_agent_permissions(role, permissions)
         self._workspace = workspace
-        self._permissions = ROLE_PERMISSIONS[role]
+        self._permissions = permissions
         self._writable_paths = frozenset(os.path.normcase(str(Path(path))) for path in writable_paths)
         self._test_command = test_command
 

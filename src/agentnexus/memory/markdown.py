@@ -36,7 +36,7 @@ def _render(record: RunRecord) -> str:
     else:
         next_step = "Resolve the recorded error and continue with the remaining steps."
 
-    return "\n".join([
+    lines = [
         HANDOFF_MARKER.rstrip(),
         "# AgentNexus handoff",
         "",
@@ -47,6 +47,10 @@ def _render(record: RunRecord) -> str:
         _items(task.completed_steps),
         "\n## Remaining work\n",
         _items(checkpoint.remaining_steps),
+    ]
+    if run.workflow is not None:
+        lines.extend(["\n## Agent plan and reports\n", _workflow_details(record)])
+    lines.extend([
         "\n## Changed files\n",
         _items(checkpoint.changed_paths),
         "\n## Decisions\n",
@@ -64,6 +68,22 @@ def _render(record: RunRecord) -> str:
         f"\nProvider `{run.provider_id}` · Attempts `{run.attempts}` · Reported tokens `{run.tokens_used}`",
         "",
     ])
+    return "\n".join(lines)
+
+
+def _workflow_details(record: RunRecord) -> str:
+    plan = record.run.workflow
+    assert plan is not None
+    lines = [f"Workflow `{plan.id}` · Orchestrator `{plan.orchestrator}`"]
+    for task in plan.tasks:
+        lines.append(f"\n### {task.id}\n\nActor `{task.actor}` · Status `{task.status.value}`")
+        if task.depends_on:
+            lines.append("\nDependencies\n\n" + _items(task.depends_on))
+        if task.writable_paths:
+            lines.append("\nAssigned paths\n\n" + _items(task.writable_paths))
+        if task.summary is not None:
+            lines.append("\n" + _code(task.summary))
+    return "\n".join(lines)
 
 
 def _test_details(result: TestRun | None) -> str:

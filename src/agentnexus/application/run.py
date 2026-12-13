@@ -1,14 +1,16 @@
-"""Execute a model step, verify it with a configured test, and save progress."""
+"""Execute a goal or a planned workflow and checkpoint its progress."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from agentnexus.domain.errors import AgentNexusError
-from agentnexus.domain.models import Checkpoint, Run, RunLimits, RunRecord, Task, TaskStatus, TestRun
+from agentnexus.domain.models import Checkpoint, Run, RunLimits, RunRecord, Task, TaskStatus, TestRun, WorkflowTaskStatus
 from agentnexus.domain.ports import ModelProvider, RunStore, TestTool, Workspace
 from agentnexus.domain.transitions import transition
 from agentnexus.harness.budget import BudgetGuard
+from agentnexus.orchestration.workflow import AgentStage, PlannedWorkflow
 
 
 def run_goal(
@@ -19,60 +21,143 @@ def run_goal(
     *,
     limits: RunLimits | None = None,
     tests: TestTool | None = None,
+    workflow: PlannedWorkflow | None = None,
     on_checkpoint: Callable[[], None] | None = None,
 ) -> RunRecord:
     goal = goal.strip()
     if not goal:
         raise AgentNexusError("Provide a non-empty goal.")
 
-    step = "analyze_goal"
-    steps = [step] if tests is None else [step, "run_tests"]
+    plan = workflow.plan.model_copy(deep=True) if workflow is not None else None
+    if plan is None:
+        model_step = "analyze_goal"
+        steps = [model_step] if tests is None else [model_step, "run_tests"]
+    else:
+        model_step = "plan_workflow"
+        steps = [item.id for item in plan.tasks]
     budget = BudgetGuard(limits or RunLimits())
     initial_status = transition(TaskStatus.pending, TaskStatus.in_progress)
     task = Task(id=uuid4().hex, goal=goal, status=initial_status, remaining_steps=steps)
     record = RunRecord(
         task=task,
-        run=Run(id=uuid4().hex, task_id=task.id, provider_id=provider.id,
-                started_at=datetime.now(UTC), finished_at=None),
+        run=Run(
+            id=uuid4().hex, task_id=task.id, provider_id=provider.id,
+            started_at=datetime.now(UTC), finished_at=None, workflow=plan,
+        ),
         transitions=[TaskStatus.pending, initial_status],
         checkpoint=_capture(workspace, task),
     )
-    store.save_run(record)
-    if on_checkpoint is not None:
-        on_checkpoint()
+    active = _ActiveRun(record, workspace, store, budget, on_checkpoint)
+    active.start()
 
-    checkpoint = record.checkpoint
     try:
-        record.run.result = budget.complete(provider, goal, step)
-        task.completed_steps.append(task.remaining_steps.pop(0))
-        _record_usage(record.run, budget)
-
-        if tests is not None:
-            budget.remaining_seconds()
-            record.test_run = TestRun(id=uuid4().hex, command=list(tests.command), started_at=datetime.now(UTC))
-            _advance(record, _capture(workspace, task), store, on_checkpoint)
-            checkpoint = record.checkpoint
-            record.test_run = tests.run_tests(record.test_run, budget.remaining_seconds())
-            checkpoint = _capture(workspace, task)
-            if record.test_run.error is not None:
-                raise AgentNexusError(record.test_run.error)
-            if record.test_run.exit_code != 0:
-                raise AgentNexusError(f"Test command failed with exit code {record.test_run.exit_code}.")
-            budget.remaining_seconds()
-            task.completed_steps.append(task.remaining_steps.pop(0))
+        record.run.result = budget.complete(provider, goal, model_step)
+        if workflow is not None and plan is not None:
+            _execute_workflow(active, workflow, tests)
+        else:
+            active.complete_step()
+            if tests is not None:
+                active.verify(tests)
+                active.complete_step()
     except (AgentNexusError, OSError) as exc:
-        record.run.error = str(exc)
-        if record.test_run is not None and record.test_run.finished_at is None:
-            record.test_run.finished_at = datetime.now(UTC)
-            record.test_run.error = str(exc)
+        active.record_error(str(exc))
 
-    target = TaskStatus.waiting_for_approval if record.run.error is None else TaskStatus.failed
-    task.status = transition(task.status, target)
-    record.transitions.append(task.status)
-    record.run.finished_at = datetime.now(UTC)
-    _record_usage(record.run, budget)
-    _advance(record, checkpoint, store, on_checkpoint)
+    active.finish()
     return record
+
+
+def _execute_workflow(active: "_ActiveRun", workflow: PlannedWorkflow, tests: TestTool | None) -> None:
+    plan = active.record.run.workflow
+    assert plan is not None
+    for task, stage in zip(plan.tasks, workflow.stages, strict=True):
+        task.status = WorkflowTaskStatus.in_progress
+        try:
+            active.budget.remaining_seconds()
+            if isinstance(stage, AgentStage):
+                if task.kind == "review" and active.record.task.status != TaskStatus.reviewing:
+                    active.change_status(TaskStatus.reviewing)
+                active.checkpoint()
+                task.summary = stage.execute()
+            else:
+                active.verify(tests)
+                task.summary = "Configured test command passed with exit code 0."
+            active.budget.remaining_seconds()
+        except (AgentNexusError, OSError) as exc:
+            task.status = WorkflowTaskStatus.failed
+            task.summary = str(exc)
+            raise
+        task.status = WorkflowTaskStatus.completed
+        active.complete_step()
+        active.checkpoint()
+
+
+@dataclass
+class _ActiveRun:
+    record: RunRecord
+    workspace: Workspace
+    store: RunStore
+    budget: BudgetGuard
+    on_checkpoint: Callable[[], None] | None
+
+    def start(self) -> None:
+        self.store.save_run(self.record)
+        if self.on_checkpoint is not None:
+            self.on_checkpoint()
+
+    def change_status(self, status: TaskStatus) -> None:
+        self.record.task.status = transition(self.record.task.status, status)
+        self.record.transitions.append(status)
+
+    def complete_step(self) -> None:
+        task = self.record.task
+        task.completed_steps.append(task.remaining_steps.pop(0))
+
+    def verify(self, tests: TestTool | None) -> None:
+        if tests is None:
+            raise AgentNexusError("This workflow needs a configured test command.")
+        self.budget.remaining_seconds()
+        attempt = TestRun(id=uuid4().hex, command=list(tests.command), started_at=datetime.now(UTC))
+        self.record.test_run = attempt
+        self.checkpoint()
+
+        result = tests.run_tests(attempt, self.budget.remaining_seconds())
+        self.record.test_run = result
+        if result.error is not None:
+            raise AgentNexusError(result.error)
+        if result.exit_code != 0:
+            raise AgentNexusError(f"Test command failed with exit code {result.exit_code}.")
+        self.budget.remaining_seconds()
+
+    def record_error(self, message: str) -> None:
+        run = self.record.run
+        run.error = f"{run.error}\n{message}" if run.error else message
+        test = self.record.test_run
+        if test is not None and test.finished_at is None:
+            test.finished_at = datetime.now(UTC)
+            test.error = message
+
+    def finish(self) -> None:
+        try:
+            capture = _capture(self.workspace, self.record.task)
+        except (AgentNexusError, OSError) as exc:
+            self.record_error(f"Could not capture the final workspace: {exc}")
+            capture = self.record.checkpoint.model_copy(update={
+                "id": uuid4().hex, "remaining_steps": list(self.record.task.remaining_steps),
+            })
+        status = TaskStatus.waiting_for_approval if self.record.run.error is None else TaskStatus.failed
+        self.change_status(status)
+        self.record.run.finished_at = datetime.now(UTC)
+        self.checkpoint(capture)
+
+    def checkpoint(self, capture: Checkpoint | None = None) -> None:
+        previous = self.record.checkpoint.id
+        next_checkpoint = capture or _capture(self.workspace, self.record.task)
+        self.record.run.attempts = self.budget.attempts
+        self.record.run.tokens_used = self.budget.tokens_used
+        self.store.advance_run(self.record.model_copy(update={"checkpoint": next_checkpoint}), previous)
+        self.record.checkpoint = next_checkpoint
+        if self.on_checkpoint is not None:
+            self.on_checkpoint()
 
 
 def _capture(workspace: Workspace, task: Task) -> Checkpoint:
@@ -85,24 +170,3 @@ def _capture(workspace: Workspace, task: Task) -> Checkpoint:
         remaining_steps=list(task.remaining_steps),
         changed_paths=changed_paths,
     )
-
-
-def _advance(
-    record: RunRecord,
-    checkpoint: Checkpoint,
-    store: RunStore,
-    on_checkpoint: Callable[[], None] | None,
-) -> None:
-    previous = record.checkpoint.id
-    record.checkpoint = checkpoint.model_copy(update={
-        "id": uuid4().hex,
-        "remaining_steps": list(record.task.remaining_steps),
-    })
-    store.advance_run(record, previous)
-    if on_checkpoint is not None:
-        on_checkpoint()
-
-
-def _record_usage(run: Run, budget: BudgetGuard) -> None:
-    run.attempts = budget.attempts
-    run.tokens_used = budget.tokens_used

@@ -2,13 +2,20 @@
 
 ## Görev ve kapsam
 
-AgentNexus’u Cursor’un başlattığı mimariye göre aşama aşama geliştir. Kullanıcı, Aşama 1’den sonra çalışma süresince sonraki ajanın devralabileceği güncel bir Markdown kaydı istedi. Aşama 2’nin uygulanmasını da onayladı.
+AgentNexus’u Cursor’un başlattığı mimariye göre aşama aşama geliştir. Kullanıcı, çalışma süresince sonraki ajanın devralabileceği güncel bir Markdown kaydı istedi ve Aşama 3’ün uygulanmasını onayladı.
 
 Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_architecture_8a979b4b.plan.md>) tasarım referansıdır. Buradaki kayıt, çalışma alanında doğrulanan ilerlemeyi gösterir.
 
 ## Son doğrulanan durum
 
-**13 Aralık 2026 — Aşama 2 tamamlandı.** Gerçek pytest çıktısı, izin uygulaması, süre ve deneme bütçeleri, checkpoint geçmişi ve hedef repo için Markdown devralma çıktısı Windows’ta doğrulandı.
+**13 Aralık 2026 — Aşama 3 tamamlandı.** Geçici Git deposundaki TaskFlow örneğinde Orchestrator planı sıraladı, Backend öncelik özelliğini ekledi, QA üç test yazdı, gerçek pytest beş testi geçirdi ve Reviewer iki kontrolü kaydetti. Görev `waiting_for_approval` durumunda.
+
+## Aşama 3 değişiklikleri
+
+- [Ajan kaydı](src/agentnexus/agents/registry.py) hedef `.agentnexus/agents/*.yaml` manifestlerini yüklüyor. `agentnexus agents list` kimlikleri ve izinleri gösteriyor. Rol manifestleri yerleşik izin sınırlarını genişletemiyor. Reviewer’ın yazma ve komut çalıştırma yetkisi kapalı.
+- [İş akışı planlayıcısı](src/agentnexus/orchestration/workflow.py), hedefi YAML `goals` listesinde eşleştiriyor veya `--workflow` ile seçilen tarifi yüklüyor. Görev kimlikleri, bağımlılıklar, ajan izinleri ve yazılabilir yollar doğrulanıyor. Demo planlama ve düzenlemeleri deterministik tariflerden geliyor. Eşleşmeyen hedefler Aşama 2 akışını kullanıyor.
+- [Çalıştırma döngüsü](src/agentnexus/application/run.py), her rol adımının başlangıcını ve sonucunu aynı SQLite çalıştırmasında checkpoint’liyor. Mevcut `runs.data` JSON alanına plan, görev sahibi, durum ve rapor eklendi. Önceki kayıtlar yeni alanı boş okuyabiliyor. Hedef `HANDOFF.md` bu planı ve Reviewer raporunu gösteriyor.
+- [TaskFlow örneği](examples/taskflow/README.md), `task-priority` ve `readme` tariflerini içeriyor. `Sadece README` hedefi, çekirdek koduna rol eklemeden tanımlanan Documentation ajanını kullanıyor. Backend, QA ve test çalıştırıcısı bu tarifte yer almıyor.
 
 ## Aşama 2 değişiklikleri
 
@@ -28,6 +35,15 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 
 ## Çalıştırma ve doğrulama
 
+TaskFlow demosu kaynak örneği geçici bir Git deposuna kopyalıyor ve üretilen `HANDOFF.md` yolunu yazıyor.
+
+```powershell
+.\.venv\Scripts\python.exe -B examples\taskflow\run_demo.py
+```
+
+- Son demo `5 passed in 0.03s` sonucunu verdi. Çıktıda Backend, QA, harness ve Reviewer tamamlandı. Kurulu `agentnexus.exe agents list` üzerinden beş manifest de doğrulandı.
+- Son regresyon koşusu `29 passed in 79.75s` sonucunu verdi. [İş akışı testleri](tests/test_workflow.py), aynı tarifi tekrar uygulamayı, yeni ajan manifestini, başarısız bağımlılıkları ve Backend’den sonra kesinti olduğunda kalan işin SQLite ve hedef `HANDOFF.md` üzerinden okunabildiğini doğruluyor. `pip check` temiz ve wheel içinde YAML yükleyici, ajan kaydı ve planlama modülleri var.
+
 Proje içindeki `.venv` kullanıma hazır. `--workspace` hedef Git deposunu gösterir. `run` için geçerli bir HEAD gerekir. Gerçek pytest çalıştırmasını etkinleştirmek için `init` komutuyla üretilen `.agentnexus/config.toml` dosyasındaki `[tests]` bölümünün `command` satırını aşağıdaki gibi değiştir. Hedefin pytest kurulu Python yorumlayıcısını kullan.
 
 ```toml
@@ -41,7 +57,7 @@ command = ["python", "-m", "pytest", "-q"]
 .\.venv\Scripts\python.exe -B -m pytest -q --tb=short
 ```
 
-- Son [test seti](tests/test_kernel.py) sonucu `20 passed in 30.53s`. Gerçek pytest başarı ve hata çıktısı, test çalışırken SQLite’ta görülen ön checkpoint, eski şemanın yükseltilmesi, Reviewer’ın yazma ve test engeli, deneme ve token limitleri, hatalı komut yapılandırması ve hedefte elle yazılmış handoff’un korunması doğrulandı.
+- Aşama 2 tesliminde [çekirdek testleri](tests/test_kernel.py) `20 passed in 30.53s` sonucunu verdi. Gerçek pytest başarı ve hata çıktısı, test çalışırken SQLite’ta görülen ön checkpoint, eski şemanın yükseltilmesi, Reviewer’ın yazma ve test engeli, deneme ve token limitleri, hatalı komut yapılandırması ve hedefte elle yazılmış handoff’un korunması doğrulandı.
 - Kurulu `agentnexus.exe` ile yapılan gerçek süreç denemesinde 4 saniyelik bütçe, 20 saniye bekleyen test komutunu durdurdu. Kısmi stdout ve stderr, `failed` durumu ve kalan `run_tests` adımı SQLite ve hedef handoff’ta doğrulandı. Komutun tamamı Windows’ta 5,41 saniye sürdü.
 - `git diff --check` ve `pip check` temiz. Geçici dizinde üretilen wheel içinde iki Alembic migrasyonu, test çalıştırıcısı ve Markdown modülü doğrulandı.
 
@@ -52,12 +68,12 @@ command = ["python", "-m", "pytest", "-q"]
 
 ## Git durumu ve dikkat noktaları
 
-- Proje klasörü `C:\Users\EXCALIBUR\Desktop\AgentNexus`. Aşama 2 başlangıcında `main`, `a7fd1fb` commit’indeydi ve çalışma ağacı temizdi. Aşama 2 değişiklikleri yerel çalışma ağacında. Uçtan uca doğrulamalar ayrı geçici Git depolarında yapıldı.
+- Proje klasörü `C:\Users\EXCALIBUR\Desktop\AgentNexus`. Aşama 3 başlangıcında `main`, `9e2baeb` commit’indeydi ve çalışma ağacı temizdi. Aşama 3 değişiklikleri yerel çalışma ağacında. Uçtan uca doğrulamalar ayrı geçici Git depolarında yapıldı.
 - Bu dosya AgentNexus geliştirme devrini taşır. Ürünün hedef Git deposunda oluşturduğu Markdown, o hedefteki son çalıştırmayı taşır.
 
 ## Sıradaki adım
 
-Aşama 3 için Orchestrator, Backend, QA ve Reviewer rollerini `.agentnexus/agents/*.yaml` manifestlerinden yükleyen registry’yi ekle. Orchestrator’ın planından görev sahipliği ve görev başına yazılabilir yolları çıkarıp mevcut `ToolGateway` ile uygula. `examples/taskflow` üzerinde Backend değişikliğini, QA’nın eklediği testi, harness’in gerçek pytest sonucunu ve salt okunur Reviewer raporunu tek bir anahtarsız demo ile doğrula. Mevcut `init` → `run` akışını regresyon testi olarak koru.
+Aşama 4’te OpenAI uyumlu sağlayıcıyı mevcut `ModelProvider` portuna bağla. Yapılandırılmış çıktıyı doğrula, istek süre ve token sınırlarını adaptöre taşı ve sağlayıcı kullanımını token defterine kaydet. Kota, kimlik doğrulama ve geçersiz çıktı hatalarını ayrı sınıflandır. Anahtarsız TaskFlow ve Aşama 2 yollarını regresyon testi olarak koru.
 
 ## Güncelleme kuralı
 

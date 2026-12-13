@@ -1,0 +1,2 @@
+[tests]
+command = ["python", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]

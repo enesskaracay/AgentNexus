@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]*$")]
 
 
 class TaskStatus(StrEnum):
@@ -164,6 +168,33 @@ class TestRun(BaseModel):
     error: str | None = None
 
 
+class WorkflowTaskStatus(StrEnum):
+    pending = "pending"
+    in_progress = "in_progress"
+    completed = "completed"
+    failed = "failed"
+
+
+class WorkflowTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: Identifier
+    actor: Identifier
+    kind: Literal["edit", "test", "review"]
+    depends_on: list[Identifier] = Field(default_factory=list)
+    writable_paths: list[str] = Field(default_factory=list)
+    status: WorkflowTaskStatus = WorkflowTaskStatus.pending
+    summary: str | None = None
+
+
+class WorkflowPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: Identifier
+    orchestrator: Identifier
+    tasks: list[WorkflowTask]
+
+
 class Run(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -176,6 +207,7 @@ class Run(BaseModel):
     error: str | None = None
     attempts: int = Field(default=0, ge=0)
     tokens_used: int = Field(default=0, ge=0)
+    workflow: WorkflowPlan | None = None
 
 
 class RunRecord(BaseModel):

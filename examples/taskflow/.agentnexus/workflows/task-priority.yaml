@@ -1,0 +1,58 @@
+id: task-priority
+orchestrator: orchestrator
+goals:
+  - Add task priority
+  - Görevlere öncelik ekle
+steps:
+  - id: review-priority
+    kind: review
+    agent: reviewer
+    depends_on: [verify-priority]
+    checks:
+      - path: taskflow/api.py
+        contains: 'priority: str = "normal"'
+      - path: tests/test_priority.py
+        contains: 'def test_rejects_unknown_priorities():'
+  - id: implement-priority
+    kind: edit
+    agent: backend
+    writable_paths: [taskflow/api.py]
+    path: taskflow/api.py
+    replace: |
+      def create_task(title: str) -> dict[str, str]:
+          if not title.strip():
+              raise ValueError("Task title cannot be blank.")
+          return {"title": title.strip(), "status": "open"}
+    content: |
+      def create_task(title: str, priority: str = "normal") -> dict[str, str]:
+          if not title.strip():
+              raise ValueError("Task title cannot be blank.")
+          if priority not in {"low", "normal", "high"}:
+              raise ValueError("Task priority must be low, normal, or high.")
+          return {"title": title.strip(), "status": "open", "priority": priority}
+  - id: verify-priority
+    kind: test
+    depends_on: [add-priority-tests]
+  - id: add-priority-tests
+    kind: edit
+    agent: qa
+    depends_on: [implement-priority]
+    writable_paths: [tests/test_priority.py]
+    path: tests/test_priority.py
+    content: |
+      import pytest
+
+      from taskflow.api import create_task
+
+
+      def test_default_priority_is_normal():
+          assert create_task("Write tests")["priority"] == "normal"
+
+
+      def test_accepts_an_explicit_priority():
+          assert create_task("Fix issue", priority="high")["priority"] == "high"
+
+
+      def test_rejects_unknown_priorities():
+          with pytest.raises(ValueError, match="priority must be"):
+              create_task("Fix issue", priority="urgent")

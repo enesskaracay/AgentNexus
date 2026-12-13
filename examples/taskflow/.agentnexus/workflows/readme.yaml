@@ -1,0 +1,15 @@
+id: readme
+goals:
+  - Update README only
+  - Sadece README
+  - Sadece README'yi güncelle
+steps:
+  - id: document-create-task
+    kind: edit
+    agent: documentation
+    writable_paths: [README.md]
+    path: README.md
+    replace: |
+      TaskFlow is a small Python API that creates task records.
+    content: |
+      TaskFlow is a small Python API that creates task records. Call `create_task(title)` to normalize the title and open a task.
