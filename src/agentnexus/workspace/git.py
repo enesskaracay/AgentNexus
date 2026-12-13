@@ -1,0 +1,103 @@
+"""Read Git workspaces without changing their index or files."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+from agentnexus.domain.errors import AgentNexusError
+from agentnexus.domain.models import WorkspaceFingerprint
+
+
+STATE_DIRECTORY = ".agentnexus"
+STATE_DATABASE = "state.sqlite"
+STATE_FILES = tuple(f"{STATE_DATABASE}{suffix}" for suffix in ("", "-journal", "-shm", "-wal"))
+STATE_PATHS = frozenset(f"{STATE_DIRECTORY}/{file}" for file in STATE_FILES)
+
+
+class GitWorkspace:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    @classmethod
+    def discover(cls, path: Path) -> "GitWorkspace":
+        output = _git(path, "rev-parse", "--show-toplevel")
+        return cls(Path(os.fsdecode(output.rstrip(b"\r\n"))).resolve())
+
+    def managed_path(self, relative_path: str) -> Path:
+        relative = Path(relative_path)
+        if relative.anchor or ".." in relative.parts:
+            raise AgentNexusError(f"Invalid managed path: {relative_path}")
+
+        path = self.root
+        for part in relative.parts:
+            path /= part
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            reparse_tag = getattr(info, "st_reparse_tag", 0)
+            is_junction = reparse_tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+            if stat.S_ISLNK(info.st_mode) or is_junction:
+                raise AgentNexusError(f"A managed path cannot be a link or junction: {path}")
+        return path
+
+    def capture(self) -> tuple[WorkspaceFingerprint, list[str]]:
+        try:
+            head = _git(self.root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        except AgentNexusError as exc:
+            raise AgentNexusError(f"A task needs a target repository with a valid Git HEAD. {exc}") from exc
+        status = _git(
+            self.root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"
+        )
+        changes = {
+            os.fsdecode(entry[3:]): entry[:2].decode("ascii")
+            for entry in status.split(b"\0")
+            if entry
+        }
+        for path in STATE_PATHS:
+            changes.pop(path, None)
+
+        listed = _git(self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        paths = {os.fsdecode(entry) for entry in listed.split(b"\0") if entry} - STATE_PATHS
+        files = {}
+        for name in sorted(paths):
+            path = self.root / name
+            if not path.parent.resolve().is_relative_to(self.root):
+                continue
+            if path.is_symlink():
+                files[name] = hashlib.sha256(b"link\0" + os.fsencode(os.readlink(path))).hexdigest()
+            elif path.is_file():
+                with path.open("rb") as stream:
+                    files[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+
+        excluded_paths = [f":(exclude,literal){path}" for path in sorted(STATE_PATHS)]
+        index = _git(self.root, "ls-files", "--stage", "-z", "--", ".", *excluded_paths)
+        snapshot = json.dumps(
+            {
+                "head": head,
+                "files": files,
+                "changes": changes,
+                "index": hashlib.sha256(index).hexdigest(),
+            },
+            sort_keys=True,
+        )
+        digest = hashlib.sha256(snapshot.encode("ascii")).hexdigest()
+        return WorkspaceFingerprint(head=head, files=files, digest=digest), sorted(changes)
+
+
+def _git(cwd: Path, *args: str) -> bytes:
+    try:
+        result = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(cwd), "-c", "core.fsmonitor=false", *args],
+            capture_output=True,
+            check=True,
+        )
+    except FileNotFoundError as exc:
+        raise AgentNexusError("Git was not found on PATH.") from exc
+    except subprocess.CalledProcessError as exc:
+        reason = exc.stderr.decode("utf-8", errors="replace").strip() or f"exit code {exc.returncode}"
+        raise AgentNexusError(f"git {args[0]} in {cwd}: {reason}") from exc
+    return result.stdout

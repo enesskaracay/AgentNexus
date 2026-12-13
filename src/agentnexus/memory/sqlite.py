@@ -1,0 +1,93 @@
+"""SQLite persistence for runs, task state, transitions, and checkpoints."""
+
+from pathlib import Path
+from sqlite3 import Connection
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import URL, create_engine, event, text
+from sqlalchemy.pool import NullPool
+
+from agentnexus.domain.errors import AgentNexusError
+from agentnexus.domain.models import Checkpoint, Run, RunRecord, Task, TaskStatus
+
+
+class SqliteRunStore:
+    def __init__(self, database: Path) -> None:
+        self.database = database
+        self.engine = create_engine(
+            URL.create("sqlite+pysqlite", database=str(database)), poolclass=NullPool
+        )
+        event.listen(self.engine, "connect", _enable_foreign_keys)
+
+    def initialize(self) -> None:
+        config = Config()
+        migrations = Path(__file__).with_name("migrations").as_posix().replace("%", "%%")
+        config.set_main_option("script_location", migrations)
+        with self.engine.begin() as connection:
+            # SQLite's default driver mode does not begin a transaction for DDL.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
+
+    def save_run(self, record: RunRecord) -> None:
+        self.require_database()
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO tasks (id, data) VALUES (:id, :data)"),
+                {"id": record.task.id, "data": record.task.model_dump_json()},
+            )
+            connection.execute(
+                text("INSERT INTO runs (id, task_id, data) VALUES (:id, :task_id, :data)"),
+                {"id": record.run.id, "task_id": record.task.id, "data": record.run.model_dump_json()},
+            )
+            connection.execute(
+                text("INSERT INTO events (run_id, sequence, status) VALUES (:run_id, :sequence, :status)"),
+                [
+                    {"run_id": record.run.id, "sequence": sequence, "status": status.value}
+                    for sequence, status in enumerate(record.transitions)
+                ],
+            )
+            connection.execute(
+                text("INSERT INTO checkpoints (id, run_id, data) VALUES (:id, :run_id, :data)"),
+                {
+                    "id": record.checkpoint.id,
+                    "run_id": record.run.id,
+                    "data": record.checkpoint.model_dump_json(),
+                },
+            )
+
+    def load_run(self, run_id: str) -> RunRecord | None:
+        self.require_database()
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                text("""
+                    SELECT tasks.data AS task, runs.data AS run, checkpoints.data AS checkpoint
+                    FROM runs
+                    JOIN tasks ON tasks.id = runs.task_id
+                    JOIN checkpoints ON checkpoints.run_id = runs.id
+                    WHERE runs.id = :id
+                """),
+                {"id": run_id},
+            ).one_or_none()
+            if row is None:
+                return None
+            statuses = connection.execute(
+                text("SELECT status FROM events WHERE run_id = :id ORDER BY sequence"),
+                {"id": run_id},
+            ).scalars().all()
+
+        return RunRecord(
+            task=Task.model_validate_json(row.task),
+            run=Run.model_validate_json(row.run),
+            transitions=[TaskStatus(status) for status in statuses],
+            checkpoint=Checkpoint.model_validate_json(row.checkpoint),
+        )
+
+    def require_database(self) -> None:
+        if not self.database.is_file():
+            raise AgentNexusError("AgentNexus is uninitialized in this workspace. Run 'agentnexus init'.")
+
+
+def _enable_foreign_keys(connection: Connection, _record: object) -> None:
+    connection.execute("PRAGMA foreign_keys = ON").close()

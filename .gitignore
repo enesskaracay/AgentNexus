@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+*.sqlite
+.agentnexus/state.sqlite-journal
+.agentnexus/state.sqlite-shm
+.agentnexus/state.sqlite-wal

@@ -1,0 +1,159 @@
+"""Shared contracts. These types do not import a provider SDK or a coding CLI."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TaskStatus(StrEnum):
+    pending = "pending"
+    in_progress = "in_progress"
+    handoff_required = "handoff_required"
+    reviewing = "reviewing"
+    waiting_for_approval = "waiting_for_approval"
+    completed = "completed"
+    failed = "failed"
+
+
+class Permission(StrEnum):
+    read = "read"
+    report = "report"
+    write = "write"
+
+
+REVIEWER_PERMISSIONS = frozenset({Permission.read, Permission.report})
+
+
+class AdapterCapabilities(BaseModel):
+    """What the harness may rely on. Unset means unsupported, not guessed."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    adapter_id: str
+    programmatic_start: bool
+    enforces_read_only: bool
+    supports_resume: bool = False
+
+
+class Task(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    goal: str
+    status: TaskStatus
+    remaining_steps: list[str]
+    completed_steps: list[str] = Field(default_factory=list)
+
+
+class ExecutionContext(BaseModel):
+    """What the next adapter receives instead of another tool's chat transcript."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str
+    goal: str
+    base_head: str
+    completed_steps: list[str]
+    remaining_steps: list[str]
+    changed_paths: list[str]
+
+
+class AttemptResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter_id: str
+    base_head: str
+    result_head: str
+    changed_paths: list[str]
+    completed_steps: list[str]
+    remaining_steps: list[str]
+    quota_exhausted: bool = False
+
+
+class FileDigest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    path: str
+    sha256: str
+
+
+class WorkspaceFingerprint(BaseModel):
+    """Identity of a worktree at a checkpoint. Resume diffs against this."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    head: str
+    files: dict[str, str]
+    digest: str
+
+
+class PathChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    path: str
+    change: str
+    before: str | None
+    after: str | None
+
+
+class Checkpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    task_id: str
+    head: str
+    fingerprint: WorkspaceFingerprint
+    remaining_steps: list[str]
+    changed_paths: list[str]
+
+
+class ExternalDelta(BaseModel):
+    """Work done outside AgentNexus, recorded without rewriting those files."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    task_id: str
+    checkpoint_id: str
+    fingerprint: str
+    head: str
+    changes: list[PathChange]
+    source: str
+    adapter_id: str
+
+
+class StepResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+
+
+class Run(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    task_id: str
+    provider_id: str
+    started_at: datetime
+    finished_at: datetime
+    result: StepResult | None = None
+    error: str | None = None
+
+
+class RunRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task: Task
+    run: Run
+    transitions: list[TaskStatus]
+    checkpoint: Checkpoint
+
+
+def artifact_path(step: str) -> str:
+    """Demo acceptance file for a step. Real projects will use task-owned paths."""
+
+    return f"work/{step}.txt"
