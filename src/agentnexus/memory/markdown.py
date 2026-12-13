@@ -33,6 +33,8 @@ def _render(record: RunRecord) -> str:
         next_step = "Review the recorded result and the target worktree before approving."
     elif task.status == TaskStatus.in_progress:
         next_step = "Check whether the current process is still running before continuing from this checkpoint."
+    elif task.status == TaskStatus.handoff_required:
+        next_step = "Use this checkpoint to continue once the provider limit is resolved."
     else:
         next_step = "Resolve the recorded error and continue with the remaining steps."
 
@@ -50,6 +52,10 @@ def _render(record: RunRecord) -> str:
     ]
     if run.workflow is not None:
         lines.extend(["\n## Agent plan and reports\n", _workflow_details(record)])
+    if run.result is not None:
+        lines.extend(["\n## Model result\n", _code(run.result.summary)])
+    if record.provider_attempts:
+        lines.extend(["\n## Provider attempts\n", _attempt_details(record)])
     lines.extend([
         "\n## Changed files\n",
         _items(checkpoint.changed_paths),
@@ -68,6 +74,23 @@ def _render(record: RunRecord) -> str:
         f"\nProvider `{run.provider_id}` · Attempts `{run.attempts}` · Reported tokens `{run.tokens_used}`",
         "",
     ])
+    return "\n".join(lines)
+
+
+def _attempt_details(record: RunRecord) -> str:
+    lines = []
+    for attempt in record.provider_attempts:
+        usage = attempt.usage
+        count = "usage unavailable"
+        if usage is not None:
+            counts = [(usage.total_tokens, "total"), (usage.input_tokens, "input"), (usage.output_tokens, "output")]
+            count = ", ".join(f"{value} {label}" for value, label in counts if value is not None) + " tokens"
+        line = f"- Attempt {attempt.sequence} · `{attempt.status}` · {count}"
+        if attempt.error_code is not None:
+            line += f" · `{attempt.error_code.value}`"
+        if attempt.retry_after_seconds is not None:
+            line += f" · Retry-After {attempt.retry_after_seconds:g}s"
+        lines.append(line)
     return "\n".join(lines)
 
 

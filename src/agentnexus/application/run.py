@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from agentnexus.domain.errors import AgentNexusError
-from agentnexus.domain.models import Checkpoint, Run, RunLimits, RunRecord, Task, TaskStatus, TestRun, WorkflowTaskStatus
-from agentnexus.domain.ports import ModelProvider, RunStore, TestTool, Workspace
+from agentnexus.domain.errors import AgentNexusError, ProviderFailure
+from agentnexus.domain.models import (
+    Checkpoint, ProviderErrorCode, Run, RunLimits, RunRecord, StepResult, Task, TaskStatus, TestRun, WorkflowTaskStatus,
+)
+from agentnexus.domain.ports import BudgetedModelProvider, ModelProvider, RunStore, TestTool, Workspace
 from agentnexus.domain.transitions import transition
 from agentnexus.harness.budget import BudgetGuard
 from agentnexus.orchestration.workflow import AgentStage, PlannedWorkflow
@@ -51,7 +53,8 @@ def run_goal(
     active.start()
 
     try:
-        record.run.result = budget.complete(provider, goal, model_step)
+        on_attempt = active.provider_checkpoint if isinstance(provider, BudgetedModelProvider) else None
+        record.run.result = budget.complete(provider, goal, model_step, on_attempt=on_attempt)
         if workflow is not None and plan is not None:
             _execute_workflow(active, workflow, tests)
         else:
@@ -59,6 +62,9 @@ def run_goal(
             if tests is not None:
                 active.verify(tests)
                 active.complete_step()
+    except ProviderFailure as exc:
+        record.run.provider_error = exc.code
+        active.record_error(str(exc))
     except (AgentNexusError, OSError) as exc:
         active.record_error(str(exc))
 
@@ -144,7 +150,12 @@ class _ActiveRun:
             capture = self.record.checkpoint.model_copy(update={
                 "id": uuid4().hex, "remaining_steps": list(self.record.task.remaining_steps),
             })
-        status = TaskStatus.waiting_for_approval if self.record.run.error is None else TaskStatus.failed
+        if self.record.run.provider_error in (ProviderErrorCode.quota_exhausted, ProviderErrorCode.rate_limited):
+            status = TaskStatus.handoff_required
+        elif self.record.run.error is None:
+            status = TaskStatus.waiting_for_approval
+        else:
+            status = TaskStatus.failed
         self.change_status(status)
         self.record.run.finished_at = datetime.now(UTC)
         self.checkpoint(capture)
@@ -154,10 +165,19 @@ class _ActiveRun:
         next_checkpoint = capture or _capture(self.workspace, self.record.task)
         self.record.run.attempts = self.budget.attempts
         self.record.run.tokens_used = self.budget.tokens_used
+        self.record.provider_attempts = list(self.budget.provider_attempts)
         self.store.advance_run(self.record.model_copy(update={"checkpoint": next_checkpoint}), previous)
         self.record.checkpoint = next_checkpoint
         if self.on_checkpoint is not None:
             self.on_checkpoint()
+
+    def provider_checkpoint(self, result: StepResult | None) -> None:
+        if result is not None:
+            self.record.run.result = result
+        # The model only receives the goal and step. The last Git snapshot still applies.
+        self.checkpoint(self.record.checkpoint.model_copy(update={
+            "id": uuid4().hex, "remaining_steps": list(self.record.task.remaining_steps),
+        }))
 
 
 def _capture(workspace: Workspace, task: Task) -> Checkpoint:

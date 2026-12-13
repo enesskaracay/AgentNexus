@@ -2,11 +2,34 @@
 
 from __future__ import annotations
 
-from agentnexus.domain.models import AttemptResult
+from agentnexus.domain.models import AttemptResult, ProviderErrorCode, TokenUsage
 
 
 class AgentNexusError(Exception):
     """Base error for harness control flow."""
+
+
+class ProviderFailure(AgentNexusError):
+    """An inference failure with sanitized metadata for the checkpoint."""
+
+    def __init__(
+        self,
+        code: ProviderErrorCode,
+        message: str,
+        *,
+        usage: TokenUsage | None = None,
+        model: str | None = None,
+        request_id: str | None = None,
+        http_status: int | None = None,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        self.code = code
+        self.usage = usage
+        self.model = model
+        self.request_id = request_id
+        self.http_status = http_status
+        self.retry_after_seconds = retry_after_seconds
+        super().__init__(message)
 
 
 class QuotaExceeded(AgentNexusError):

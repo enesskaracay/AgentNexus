@@ -16,7 +16,7 @@ from agentnexus.harness.tools import ToolGateway
 from agentnexus.memory.markdown import write_handoff
 from agentnexus.memory.sqlite import SqliteRunStore
 from agentnexus.orchestration.workflow import load_workflow
-from agentnexus.providers.fake import FakeProvider
+from agentnexus.providers.config import CompatibleProfile, load_profiles, select_provider
 from agentnexus.workspace.bootstrap import initialize_workspace
 from agentnexus.workspace.config import load_config
 from agentnexus.workspace.git import GitWorkspace, STATE_DATABASE, STATE_DIRECTORY, STATE_FILES
@@ -24,7 +24,9 @@ from agentnexus.workspace.git import GitWorkspace, STATE_DATABASE, STATE_DIRECTO
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 agents = typer.Typer(no_args_is_help=True, help="Inspect the target repository's agent manifests.")
+providers = typer.Typer(no_args_is_help=True, help="Inspect configured inference providers.")
 app.add_typer(agents, name="agents")
+app.add_typer(providers, name="providers")
 WorkspaceOption = Annotated[Path, typer.Option("--workspace", help="Path inside the target Git repository.")]
 
 
@@ -48,6 +50,7 @@ def run(
     goal: Annotated[str, typer.Argument(help="Goal to record and process.")],
     workspace: WorkspaceOption = Path("."),
     workflow: Annotated[str | None, typer.Option("--workflow", help="Run a named offline workflow.")] = None,
+    provider: Annotated[str, typer.Option("--provider", help="Select a configured inference provider.")] = "fake",
 ) -> None:
     """Run one task, execute configured tests, and print the saved JSON record."""
     try:
@@ -57,6 +60,7 @@ def run(
         config = load_config(target)
         test_command = tuple(config.tests.command)
         planned = load_workflow(target, goal, workflow, has_test_command=bool(test_command))
+        model_provider = select_provider(target, provider)
         store.initialize()
         tests = ToolGateway(target, "harness", test_command=test_command) if test_command else None
         handoff_error = None
@@ -73,7 +77,7 @@ def run(
                 handoff_error = None
 
         record = run_goal(
-            goal, target, FakeProvider(), store, limits=config.budget, tests=tests,
+            goal, target, model_provider, store, limits=config.budget, tests=tests,
             workflow=planned, on_checkpoint=publish_handoff,
         )
     except (AgentNexusError, CommandError, OSError, SQLAlchemyError) as exc:
@@ -83,7 +87,7 @@ def run(
     if handoff_error is not None:
         typer.echo(f"Checkpoint saved. Could not publish handoff: {handoff_error}", err=True)
     typer.echo(json.dumps(record.model_dump(mode="json"), indent=2))
-    if record.task.status == TaskStatus.failed:
+    if record.task.status in (TaskStatus.failed, TaskStatus.handoff_required):
         raise typer.Exit(1)
 
 
@@ -98,6 +102,21 @@ def list_agents(workspace: WorkspaceOption = Path(".")) -> None:
     profiles = [{"id": manifest.id, "permissions": sorted(manifest.permissions)}
                 for manifest in registry.manifests.values()]
     typer.echo(json.dumps(profiles, indent=2))
+
+
+@providers.command("list")
+def list_providers(workspace: WorkspaceOption = Path(".")) -> None:
+    """List declared provider profiles without contacting their endpoints."""
+    try:
+        profiles = load_profiles(GitWorkspace.discover(workspace))
+    except (AgentNexusError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+    result = [{"id": profile.id, "kind": profile.kind,
+               "model": profile.model if isinstance(profile, CompatibleProfile) else None}
+              for profile in profiles.values()]
+    typer.echo(json.dumps(result, indent=2))
 
 
 def _run_store(workspace: GitWorkspace) -> SqliteRunStore:

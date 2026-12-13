@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection as SqlConnection
 from sqlalchemy.pool import NullPool
 
 from agentnexus.domain.errors import AgentNexusError
-from agentnexus.domain.models import Checkpoint, Run, RunRecord, Task, TaskStatus, TestRun
+from agentnexus.domain.models import Checkpoint, ProviderAttempt, Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage
 
 
 class SqliteRunStore:
@@ -108,6 +108,7 @@ def _save_checkpoint(connection: SqlConnection, record: RunRecord, sequence: int
         {"id": record.checkpoint.id, "run_id": record.run.id, "sequence": sequence,
          "data": record.checkpoint.model_dump_json()},
     )
+    _save_provider_attempts(connection, record)
     if record.test_run is not None:
         connection.execute(
             text("""
@@ -123,6 +124,30 @@ def _save_checkpoint(connection: SqlConnection, record: RunRecord, sequence: int
             """),
             {"id": record.test_run.id, "data": record.test_run.model_dump_json()},
         )
+
+
+def _save_provider_attempts(connection: SqlConnection, record: RunRecord) -> None:
+    for attempt in record.provider_attempts:
+        identity = {"run_id": record.run.id, "sequence": attempt.sequence}
+        connection.execute(
+            text("""
+                INSERT INTO provider_attempts (run_id, sequence, data) VALUES (:run_id, :sequence, :data)
+                ON CONFLICT (run_id, sequence) DO UPDATE SET data = excluded.data
+            """),
+            dict(identity, data=attempt.model_dump_json(exclude={"usage"})),
+        )
+        if attempt.usage is not None:
+            connection.execute(
+                text("""
+                    INSERT INTO token_ledger (run_id, sequence, input_tokens, output_tokens, total_tokens)
+                    VALUES (:run_id, :sequence, :input_tokens, :output_tokens, :total_tokens)
+                    ON CONFLICT (run_id, sequence) DO UPDATE SET
+                        input_tokens = excluded.input_tokens,
+                        output_tokens = excluded.output_tokens,
+                        total_tokens = excluded.total_tokens
+                """),
+                identity | attempt.usage.model_dump(),
+            )
 
 
 def _load_run(connection: SqlConnection, run_id: str) -> RunRecord | None:
@@ -152,4 +177,26 @@ def _load_run(connection: SqlConnection, run_id: str) -> RunRecord | None:
         transitions=[TaskStatus(status) for status in statuses],
         checkpoint=Checkpoint.model_validate_json(row.checkpoint),
         test_run=TestRun.model_validate_json(row.test_run) if row.test_run is not None else None,
+        provider_attempts=_load_provider_attempts(connection, run_id),
     )
+
+
+def _load_provider_attempts(connection: SqlConnection, run_id: str) -> list[ProviderAttempt]:
+    rows = connection.execute(
+        text("""
+            SELECT provider_attempts.data, token_ledger.input_tokens, token_ledger.output_tokens, token_ledger.total_tokens
+            FROM provider_attempts
+            LEFT JOIN token_ledger USING (run_id, sequence)
+            WHERE provider_attempts.run_id = :id
+            ORDER BY provider_attempts.sequence
+        """),
+        {"id": run_id},
+    )
+    attempts = []
+    for row in rows:
+        attempt = ProviderAttempt.model_validate_json(row.data)
+        if any(count is not None for count in (row.total_tokens, row.input_tokens, row.output_tokens)):
+            attempt.usage = TokenUsage(total_tokens=row.total_tokens, input_tokens=row.input_tokens,
+                                       output_tokens=row.output_tokens)
+        attempts.append(attempt)
+    return attempts

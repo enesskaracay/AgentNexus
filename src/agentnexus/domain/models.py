@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]*$")]
+TokenCount = Annotated[int, Field(ge=0, le=2**63 - 1, strict=True)]
 
 
 class TaskStatus(StrEnum):
@@ -143,7 +144,64 @@ class ModelReply(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     output: object
-    tokens_used: int = Field(ge=0, strict=True)
+    tokens_used: TokenCount | None
+    input_tokens: TokenCount | None = None
+    output_tokens: TokenCount | None = None
+    request_id: str | None = None
+    model: str | None = None
+
+
+class ModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    goal: str
+    step: str
+    timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
+    remaining_tokens: int = Field(ge=1, strict=True)
+    correction: bool = False
+
+
+class TokenUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    total_tokens: TokenCount | None = None
+    input_tokens: TokenCount | None = None
+    output_tokens: TokenCount | None = None
+
+    @property
+    def known_tokens(self) -> int:
+        return max(self.total_tokens or 0, (self.input_tokens or 0) + (self.output_tokens or 0))
+
+
+class ProviderErrorCode(StrEnum):
+    authentication = "authentication"
+    rate_limited = "rate_limited"
+    quota_exhausted = "quota_exhausted"
+    invalid_output = "invalid_output"
+    rejected_request = "rejected_request"
+    unavailable = "unavailable"
+    timeout = "timeout"
+    transport = "transport"
+    refused = "refused"
+    budget_exhausted = "budget_exhausted"
+
+
+class ProviderAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sequence: int = Field(ge=1)
+    provider_id: str
+    step: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: Literal["in_progress", "succeeded", "failed"] = "in_progress"
+    model: str | None = None
+    request_id: str | None = None
+    http_status: int | None = None
+    retry_after_seconds: float | None = None
+    error_code: ProviderErrorCode | None = None
+    error: str | None = None
+    usage: TokenUsage | None = None
 
 
 class RunLimits(BaseModel):
@@ -205,6 +263,7 @@ class Run(BaseModel):
     finished_at: datetime | None
     result: StepResult | None = None
     error: str | None = None
+    provider_error: ProviderErrorCode | None = None
     attempts: int = Field(default=0, ge=0)
     tokens_used: int = Field(default=0, ge=0)
     workflow: WorkflowPlan | None = None
@@ -218,6 +277,7 @@ class RunRecord(BaseModel):
     transitions: list[TaskStatus]
     checkpoint: Checkpoint
     test_run: TestRun | None = None
+    provider_attempts: list[ProviderAttempt] = Field(default_factory=list)
 
 
 def artifact_path(step: str) -> str:

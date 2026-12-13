@@ -2,6 +2,7 @@
 
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.harness.tools import AGENT_PERMISSIONS
+from agentnexus.providers.config import PROVIDERS_NAME, PROVIDERS_TEMPLATE
 from agentnexus.workspace.config import CONFIG_NAME, CONFIG_TEMPLATE
 from agentnexus.workspace.files import HANDOFF_TEMPLATE, HANDOFF_TEMP_PREFIX
 from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY, STATE_FILES
@@ -15,7 +16,7 @@ DOCUMENTS = {
     "DECISIONS.md": "# Decisions\n\nNo decisions recorded yet.\n",
     "HANDOFF.md": HANDOFF_TEMPLATE,
     f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in (*STATE_FILES, f"{HANDOFF_TEMP_PREFIX}*")),
-    f"{STATE_DIRECTORY}/providers.yaml": "providers:\n  - id: fake\n    kind: model\n",
+    PROVIDERS_NAME: PROVIDERS_TEMPLATE,
     CONFIG_NAME: CONFIG_TEMPLATE,
 }
 
