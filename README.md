@@ -2,6 +2,22 @@
 
 AgentNexus, model değerlendirmelerini yerel Git çalışma alanına bağlı iş akışlarıyla yürütür. Checkpoint, sağlayıcı denemeleri ve test kanıtları aynı çalıştırmaya kaydedilir.
 
+## Give this repo to your coding agent
+
+```text
+Help me get started with AgentNexus using Git and the terminal.
+
+Before changing files, including cloning or installing, show the working directory, the target repo or planned temporary demo location, and the exact commands you intend to run.
+
+1. Reuse my local AgentNexus checkout if it exists. Otherwise, use `git clone https://github.com/enesskaracay/AgentNexus.git`. If GitHub access is required, ask me to sign in with my existing GitHub account and grant access.
+2. Offer the keyless TaskFlow demo as the starting option. If I choose my own repository, ask for its local directory and my first task.
+3. Read `README.md` in the checkout. On Windows, use Git, PowerShell, and Python 3.11 or newer. From the checkout root, create a missing environment with `py -3 -m venv .venv`, set `$python = (Resolve-Path .\.venv\Scripts\python.exe).Path`, then run `& $python -m pip install -e '.[dev,mcp]'` and `& $python -m pip check` as needed.
+4. For the demo, run `& $python -B examples\taskflow\run_demo.py` from the checkout root. It creates a temporary Git repository. Expect five passing pytest tests and `waiting_for_approval`. For my own repository, check its Git status, then use `& $python -m agentnexus.interfaces.cli init --workspace $target` and `& $python -m agentnexus.interfaces.cli run $goal --workspace $target` with the directory and task I supplied.
+5. Briefly report the outcome, test results, and any step that blocked progress. For live providers, account sign-in, and token budgets, point me to the live Codex → Antigravity section in `README.md` and the provider demo notes in `examples/taskflow/README.md`.
+```
+
+[Manuel kurulum ve anahtarsız demolar](#windows-kurulumu-ve-anahtarsız-demolar) · [Canlı Windows devir demosu](#windows-demosu--canlı-codex--antigravity-devri)
+
 ## Windows kurulumu ve anahtarsız demolar
 
 PowerShell, Python 3.11 veya üstü ve Git gerekir. AgentNexus kaynak dizininde çalıştırın. Bu kurulum pytest’i ve yerel MCP demosu için gereken SDK’yı da yükler.
