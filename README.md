@@ -59,3 +59,28 @@ Doğrulanan Windows koşusunda elle tetiklenen devir başarılı oldu. Backend b
 ```
 
 [Diğer TaskFlow demoları](examples/taskflow/README.md)
+
+## Yerel MCP · Reviewer Git durumu
+
+Tek araç `git_status`, başlatırken seçilen hedef reponun değişen yollarını ve iki karakterli Git durum kodlarını döndürür. Varsayılan oturum rolü Reviewer’dır ve araç için Reviewer manifestinde `read` izni gerekir. Rol ve hedef repo MCP isteğiyle değiştirilemez. Git durumu alt modül taraması ve indeks yazımı kapalı olarak okunur. [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Git durum kodları](https://git-scm.com/docs/git-status#_short_format)
+
+AgentNexus kökünden, önceden `init` ile hazırlanmış hedef Git reposunun kökünü kullanın.
+
+```powershell
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $python -m pip install -e '.[mcp]'
+$target = 'C:\hedef-repo'
+& $python -m agentnexus.interfaces.cli mcp git-status --workspace $target
+```
+
+Örnek sonuç `{"changes":{"README.md":" M","taskflow/api.py":"A "}}`. Kendi MCP istemcinizden aynı aracı çağırmak için sunucu komutunu `python -m agentnexus.interfaces.cli mcp serve --workspace <repo-kökü>` olarak yapılandırın ve `git_status` aracını `{}` ile çağırın.
+
+### Araç tamamlanma hook’u
+
+`git_status` çalıştıktan sonra hook mevcut SQLite olay kaydına araç adını, ajan rolünü, milisaniye cinsinden süreyi ve araç durumunu yazar. Araç argümanları ve ham Git çıktısı kayda girmez. Son olayları görmek için aynı hedefi kullanın.
+
+```powershell
+& $python -m agentnexus.interfaces.cli mcp events --workspace $target --limit 5
+```
+
+Örnek kayıt `{"kind":"tool_completed","tool_name":"git_status","agent_role":"reviewer","duration_ms":42,"status":"succeeded"}`. Araç durumları `succeeded`, `denied` ve `failed` olabilir. Hook hatasında araç yanıtı korunur ve ayrı bir `tool_hook_failed` olayı yazılır. SQLite hata olayını da alamazsa yalnızca güvenli olay metadatası stderr’e yazılır.

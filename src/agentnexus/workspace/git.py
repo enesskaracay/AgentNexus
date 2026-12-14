@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from shutil import which
 import stat
 import subprocess
 
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.models import WorkspaceFingerprint
+from agentnexus.harness.process import platform_environment
 from agentnexus.workspace.files import HANDOFF_PATHS, HANDOFF_TEMP_PREFIX, owns_handoff
 
 
@@ -24,8 +26,8 @@ class GitWorkspace:
         self.root = root
 
     @classmethod
-    def discover(cls, path: Path) -> "GitWorkspace":
-        output = _git(path, "rev-parse", "--show-toplevel")
+    def discover(cls, path: Path, *, env: dict[str, str] | None = None) -> "GitWorkspace":
+        output = _git(path, "rev-parse", "--show-toplevel", env=env)
         return cls(Path(os.fsdecode(output.rstrip(b"\r\n"))).resolve())
 
     def managed_path(self, relative_path: str) -> Path:
@@ -50,6 +52,23 @@ class GitWorkspace:
         output = _git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--")
         return output.decode("utf-8", errors="replace").strip()
 
+    def git_status(self) -> dict[str, str]:
+        env = scoped_git_environment()
+        worktree = f"--work-tree={self.root}"
+        keys = _git(self.root, worktree, "config", "--null", "--name-only", "--list", env=env).split(b"\0")
+        # Git can run clean filters while it refreshes cached stat information.
+        filters = sorted({os.fsdecode(key) for key in keys if key.startswith(b"filter.")
+                          and key.endswith((b".clean", b".process", b".required"))})
+        for index, key in enumerate(filters):
+            env[f"GIT_CONFIG_KEY_{index}"] = key
+            env[f"GIT_CONFIG_VALUE_{index}"] = "false" if key.endswith(".required") else ""
+        env["GIT_CONFIG_COUNT"] = str(len(filters))
+        status = _git(
+            self.root, worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+            "--no-renames", "--no-branch", "--no-show-stash", "--ignore-submodules=all", env=env,
+        )
+        return _status_paths(status, safe_text=True)
+
     def capture(self) -> tuple[WorkspaceFingerprint, list[str]]:
         try:
             head = _git(self.root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
@@ -68,11 +87,7 @@ class GitWorkspace:
                 owned_reports.add(name)
         excluded = STATE_PATHS | owned_reports
         temporary_prefix = f"{STATE_DIRECTORY}/{HANDOFF_TEMP_PREFIX}"
-        changes = {
-            os.fsdecode(entry[3:]): entry[:2].decode("ascii")
-            for entry in status.split(b"\0")
-            if entry
-        }
+        changes = _status_paths(status)
         changes = {path: state for path, state in changes.items()
                    if path not in excluded and not path.startswith(temporary_prefix)}
 
@@ -110,16 +125,39 @@ class GitWorkspace:
         ), sorted(changes)
 
 
-def _git(cwd: Path, *args: str) -> bytes:
+def scoped_git_environment() -> dict[str, str]:
+    return {**platform_environment(), "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _status_paths(status: bytes, *, safe_text: bool = False) -> dict[str, str]:
+    return {
+        (entry[3:].decode("utf-8", errors="replace") if safe_text else os.fsdecode(entry[3:])):
+            entry[:2].decode("ascii")
+        for entry in status.split(b"\0") if entry
+    }
+
+
+def _git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> bytes:
+    program = "git"
+    if env is not None:
+        found = which("git", path=env.get("PATH", ""))
+        if not found or not Path(found).is_absolute() or Path(found).resolve().is_relative_to(cwd):
+            raise AgentNexusError("A Git executable outside the inspected repository is required on PATH.")
+        program = found
     try:
         result = subprocess.run(
-            ["git", "--no-optional-locks", "-C", str(cwd), "-c", "core.fsmonitor=false", *args],
+            [program, "--no-pager", "--no-optional-locks", "-C", str(cwd), "-c", "core.fsmonitor=false", *args],
             capture_output=True,
             check=True,
+            stdin=subprocess.DEVNULL if env is not None else None,
+            env=env,
+            timeout=15 if env is not None else None,
         )
     except FileNotFoundError as exc:
         raise AgentNexusError("Git was not found on PATH.") from exc
     except subprocess.CalledProcessError as exc:
         reason = exc.stderr.decode("utf-8", errors="replace").strip() or f"exit code {exc.returncode}"
         raise AgentNexusError(f"git {args[0]} in {cwd}: {reason}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise AgentNexusError("Git inspection timed out.") from exc
     return result.stdout

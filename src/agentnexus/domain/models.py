@@ -34,6 +34,15 @@ class Permission(StrEnum):
 REVIEWER_PERMISSIONS = frozenset({Permission.read, Permission.report})
 
 
+class ToolCompletion(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool_name: Identifier
+    agent_role: Identifier
+    duration_ms: int = Field(ge=0, strict=True)
+    status: Literal["succeeded", "denied", "failed"]
+
+
 class AdapterCapabilities(BaseModel):
     """What the harness may rely on. Unset means unsupported, not guessed."""
 

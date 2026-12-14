@@ -15,8 +15,9 @@ from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.handoff import HandoffPackage, RunControl
 from agentnexus.domain.models import (
     AntigravityProbe, Checkpoint, ClaudeProbe, CopilotProbe, CursorProbe, ProviderAttempt,
-    Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage,
+    Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage, ToolCompletion,
 )
+from agentnexus.workspace.git import GitWorkspace, STATE_DATABASE, STATE_DIRECTORY, STATE_FILES
 
 
 class SqliteRunStore:
@@ -26,6 +27,11 @@ class SqliteRunStore:
             URL.create("sqlite+pysqlite", database=str(database)), poolclass=NullPool
         )
         event.listen(self.engine, "connect", _enable_foreign_keys)
+
+    @classmethod
+    def for_workspace(cls, workspace: GitWorkspace) -> "SqliteRunStore":
+        paths = {name: workspace.managed_path(f"{STATE_DIRECTORY}/{name}") for name in STATE_FILES}
+        return cls(paths[STATE_DATABASE])
 
     def initialize(self) -> None:
         config = Config()
@@ -88,6 +94,22 @@ class SqliteRunStore:
             ids = connection.execute(text("SELECT id FROM runs ORDER BY rowid DESC LIMIT :limit"),
                                      {"limit": limit}).scalars().all()
             return [record for run_id in ids if (record := _load_run(connection, run_id)) is not None]
+
+    def save_tool_event(self, completion: ToolCompletion, *, hook_failed: bool = False) -> None:
+        kind = "tool_hook_failed" if hook_failed else "tool_completed"
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO events (kind, tool_name, agent_role, duration_ms, status)
+                VALUES (:kind, :tool_name, :agent_role, :duration_ms, :status)
+            """), dict(completion.model_dump(), kind=kind))
+
+    def tool_events(self, limit: int) -> list[dict]:
+        with self.engine.connect() as connection:
+            rows = connection.execute(text("""
+                SELECT kind, tool_name, agent_role, duration_ms, status FROM events
+                WHERE kind IN ('tool_completed', 'tool_hook_failed') ORDER BY id DESC LIMIT :limit
+            """), {"limit": limit}).mappings()
+            return [dict(row) for row in rows]
 
     def control(self, run_id: str) -> RunControl:
         with self.engine.connect() as connection:
@@ -249,7 +271,7 @@ def _load_run(connection: SqlConnection, run_id: str) -> RunRecord | None:
     if row is None:
         return None
     statuses = connection.execute(
-        text("SELECT status FROM events WHERE run_id = :id ORDER BY sequence"),
+        text("SELECT status FROM events WHERE run_id = :id AND kind = 'run_transition' ORDER BY sequence"),
         {"id": run_id},
     ).scalars().all()
     return RunRecord(

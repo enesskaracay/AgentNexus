@@ -1,8 +1,10 @@
 """CLI entry point for the offline AgentNexus kernel."""
 
+from asyncio import run as run_async
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from importlib.util import find_spec
 from pathlib import Path
 from time import monotonic
 from typing import Annotated
@@ -32,15 +34,17 @@ from agentnexus.providers.config import (
 )
 from agentnexus.workspace.bootstrap import initialize_workspace
 from agentnexus.workspace.config import load_config
-from agentnexus.workspace.git import GitWorkspace, STATE_DATABASE, STATE_DIRECTORY, STATE_FILES
+from agentnexus.workspace.git import GitWorkspace
 from agentnexus.workspace.lease import WorkspaceBusy, workspace_lease
 
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 agents = typer.Typer(no_args_is_help=True, help="Inspect the target repository's agent manifests.")
 providers = typer.Typer(no_args_is_help=True, help="Inspect configured inference providers.")
+mcp = typer.Typer(no_args_is_help=True, help="Use the local Reviewer MCP tool.")
 app.add_typer(agents, name="agents")
 app.add_typer(providers, name="providers")
+app.add_typer(mcp, name="mcp")
 WorkspaceOption = Annotated[Path, typer.Option("--workspace", help="Path inside the target Git repository.")]
 RunArgument = Annotated[str | None, typer.Argument(help="Run id. Defaults to the latest checkpointed run.")]
 
@@ -270,9 +274,43 @@ def probe_provider(provider: str, workspace: WorkspaceOption = Path(".")) -> Non
         raise typer.Exit(1)
 
 
+@mcp.command("serve")
+def serve_mcp(workspace: WorkspaceOption = Path("."), role: str = "reviewer") -> None:
+    """Serve the single Git status tool to a local stdio MCP client."""
+    with _command_errors():
+        _require_mcp_sdk()
+        from agentnexus.interfaces.mcp import serve
+
+        run_async(serve(workspace, role))
+
+
+@mcp.command("git-status")
+def mcp_git_status(workspace: WorkspaceOption = Path("."), role: str = "reviewer") -> None:
+    """Request Git status through the local MCP server."""
+    with _command_errors():
+        _require_mcp_sdk()
+        from agentnexus.interfaces.mcp import read_status
+
+        _echo(run_async(read_status(workspace, role)))
+
+
+@mcp.command("events")
+def mcp_events(
+    workspace: WorkspaceOption = Path("."), limit: Annotated[int, typer.Option(min=1, max=100)] = 20,
+) -> None:
+    """List recent tool completion and hook failure events."""
+    with _command_errors():
+        _, store = _open_target(workspace)
+        _echo(store.tool_events(limit))
+
+
+def _require_mcp_sdk() -> None:
+    if find_spec("mcp") is None:
+        raise AgentNexusError("Install the MCP extra with: python -m pip install '.[mcp]'")
+
+
 def _run_store(workspace: GitWorkspace) -> SqliteRunStore:
-    paths = {name: workspace.managed_path(f"{STATE_DIRECTORY}/{name}") for name in STATE_FILES}
-    return SqliteRunStore(paths[STATE_DATABASE])
+    return SqliteRunStore.for_workspace(workspace)
 
 
 def _open_target(workspace: Path) -> tuple[GitWorkspace, SqliteRunStore]:

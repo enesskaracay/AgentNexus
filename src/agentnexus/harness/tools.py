@@ -44,6 +44,7 @@ class ToolGateway:
         else:
             validate_agent_permissions(role, permissions)
         self._workspace = workspace
+        self._role = role
         self._permissions = permissions
         self._writable_paths = frozenset(os.path.normcase(str(Path(path))) for path in writable_paths)
         self._test_command = test_command
@@ -55,6 +56,12 @@ class ToolGateway:
     def read_text(self, path: str) -> str:
         self._require(Permission.read, "read_text")
         return self._path(path, "read_text").read_text(encoding="utf-8")
+
+    def git_status(self) -> dict[str, str]:
+        self._require(Permission.read, "git_status")
+        if self._role != "reviewer":
+            raise ToolDenied("git_status")
+        return self._workspace.git_status()
 
     def write_text(self, path: str, content: str) -> None:
         self._require(Permission.write, "write_text")

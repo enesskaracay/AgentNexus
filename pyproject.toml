@@ -16,6 +16,7 @@ agentnexus = "agentnexus.interfaces.cli:app"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+mcp = ["mcp>=1.26,<2"]
 
 [build-system]
 requires = ["setuptools>=68"]

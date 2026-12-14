@@ -8,6 +8,23 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 
 ## Son doğrulanan durum
 
+### İlk hook · MCP araç tamamlanma olayları
+
+**14 Aralık 2026.** [Araç tamamlanma hook’u](src/agentnexus/interfaces/tool_hooks.py) yalnızca MCP `git_status` çağrısına bağlı. İzin denetimini ve Git okumasını kapsayan süre monoton saatten milisaniye olarak ölçülüyor. Mevcut SQLite `events` kaydına `tool_completed` türüyle araç adı, ajan rolü, süre ve araç sonucu yazılıyor. Araç girdisi, ham çıktı ve istisna metni bu kayda eklenmiyor.
+
+- `0010_tool_events` migrasyonu görev geçişlerini aynı tabloda ve sıralarında koruyor. MCP olayları çalışma alanı düzeyinde tutuluyor ve bir görev çalıştırmasıyla ilişkilendirilmiyor. `agentnexus mcp events --workspace <repo-kökü>` yalnızca araç ve hook olaylarını gösteriyor. [README kullanımı](README.md#araç-tamamlanma-hooku)
+- Normal olay yazımı başarısız olursa hook, araç sonucunu değiştirmeden `tool_hook_failed` olayı yazmayı dener. Bu ayrı olay özgün araç durumunu korur. SQLite’a iki yazım da başarısız olursa hata türü ve aynı dört alan stderr’e yazılır. Araç çağrısı tekrarlanmaz.
+- Windows’ta MCP ve eski veritabanı yükseltme kontrollerinde **9 passed in 49.01s** görüldü. Gerçek MCP çağrısında başarı olayı ve izin reddi kaydedildi. SQLite yazım hatası enjekte edildiğinde Git yanıtı aynı kaldı, hata olayı ayrı yazıldı ve ham istisna metni kayda girmedi. İki yazım da reddedildiğinde stderr yedeği doğrulandı. Ayrı bir migration yükseltme ve geri alma kontrolünde geçiş kaydı ve dış anahtarlar korundu. Anahtarsız TaskFlow ve Codex → Antigravity dublörlü devir demoları beşer gerçek pytest testiyle tamamlandı. Tüm regresyon **94 passed in 169.67s**. `pip check` ve `git diff --check` temiz.
+
+### İlk yerel MCP aracı · Reviewer Git durumu
+
+**14 Aralık 2026.** [Yerel MCP sunucusu](src/agentnexus/interfaces/mcp.py), resmî Python SDK’sının stdio taşımasıyla tek `git_status` aracı sunuyor. Oturumu başlatan süreç hedef Git kökünü ve rolü belirliyor. Araç argüman kabul etmiyor ve yalnızca değişen yollar ile Git porcelain durum kodlarını döndürüyor. [README kullanımı](README.md#yerel-mcp--reviewer-git-durumu) · [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [MCP araçları](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+- Çağrı [ToolGateway](src/agentnexus/harness/tools.py) üzerinden geçiyor. Reviewer rolü ve manifestin mevcut `read` izni birlikte gerekiyor. Backend’in dosya okuma yetkisi bu aracı açmıyor. Rol ve repo çağrı parametrelerinden alınmıyor. SDK, `.[mcp]` ile isteğe bağlı kuruluyor. Sunucu yerel MCP istemcileri için `mcp serve`, doğrudan deneme için `mcp git-status` komutuyla kullanılabiliyor. Araç model adaptörlerinden veya varsayılan iş akışından otomatik çağrılmıyor.
+- Git, sabit hedef çalışma ağacında opsiyonel indeks kilitleri, pager, fsmonitor, harici temizleme filtreleri ve alt modül taraması kapalıyken çalışıyor. Git standart girdisi MCP bağlantısından ayrılıyor. Bu ayarlarla Windows stdio oturumundaki Git beklemesi giderildi.
+- `mcp` SDK `1.30.0` ve Git `2.49.0.windows.1` ile [altı MCP testi](tests/test_mcp.py) **6 passed in 27.01s** sonucunu verdi. Gerçek stdio bağlantısında tek araç listelendi. Backend, `read` izni olmayan Reviewer ve rol veya repo argümanı ekleyen çağrılar reddedildi. Başarılı çağrıdan sonra çalışma ağacı parmak izi, Git indeksi baytları ve indeksin değiştirilme zamanı aynı kaldı.
+- Anahtarsız TaskFlow demosu `waiting_for_approval` durumuna ve **5 passed in 0.02s** sonucuna ulaştı. Codex → Antigravity devir demosu sağlayıcı dublörleriyle aynı çalıştırma kimliğini korudu ve beş gerçek pytest testi incelemeye ulaştı. Tüm regresyonda **92 passed in 160.21s** görüldü. `pip check` ve `git diff --check` temiz. Bu adımda model sağlayıcılarına yeni canlı çağrı yapılmadı.
+
 ### 25.000 token bütçesiyle canlı Codex → Antigravity devri
 
 Tekrarlanabilir Windows komutları ve paylaşılabilir canlı sonuç özeti [ana README’ye](README.md#windows-demosu--canlı-codex--antigravity-devri) eklendi. [Demo çalıştırıcısının](examples/taskflow/run_handoff_demo.py) `start` ve `switch-to-agy` adımları geçici bir Windows dizininde sağlayıcı dublörleri ve beş gerçek TaskFlow testiyle doğrulandı. Devir ve Antigravity testlerinde `17 passed in 30.78s` görüldü. README’deki canlı sayılar aşağıdaki özgün koşudan geliyor.
