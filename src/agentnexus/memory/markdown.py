@@ -120,7 +120,10 @@ def _attempt_details(record: RunRecord) -> str:
         usage = attempt.usage
         count = "usage unavailable"
         if usage is not None:
-            counts = [(usage.total_tokens, "total"), (usage.input_tokens, "input"), (usage.output_tokens, "output")]
+            counts = [
+                (usage.total_tokens, "total"), (usage.input_tokens, "input"), (usage.output_tokens, "output"),
+                (usage.cached_input_tokens, "cached input"), (usage.cache_write_input_tokens, "cache write"),
+            ]
             count = ", ".join(f"{value} {label}" for value, label in counts if value is not None) + " tokens"
         line = f"- Attempt {attempt.sequence} · `{attempt.status}` · {count}"
         if attempt.error_code is not None:

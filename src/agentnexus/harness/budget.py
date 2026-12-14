@@ -65,11 +65,13 @@ class BudgetGuard:
                     response = provider.complete(goal, step)
                 output = response
                 if isinstance(response, ModelReply):
-                    if any(count is not None for count in (response.tokens_used, response.input_tokens, response.output_tokens)):
-                        attempt.usage = TokenUsage(
-                            total_tokens=response.tokens_used, input_tokens=response.input_tokens,
-                            output_tokens=response.output_tokens,
-                        )
+                    usage = TokenUsage(
+                        total_tokens=response.tokens_used, input_tokens=response.input_tokens,
+                        output_tokens=response.output_tokens, cached_input_tokens=response.cached_input_tokens,
+                        cache_write_input_tokens=response.cache_write_input_tokens,
+                    )
+                    if any(count is not None for count in usage.model_dump().values()):
+                        attempt.usage = usage
                     attempt.model = response.model
                     attempt.request_id = response.request_id
                     attempt.session_id = response.session_id

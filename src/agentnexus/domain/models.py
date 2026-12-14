@@ -224,6 +224,8 @@ class ModelReply(BaseModel):
     tokens_used: TokenCount | None
     input_tokens: TokenCount | None = None
     output_tokens: TokenCount | None = None
+    cached_input_tokens: TokenCount | None = None
+    cache_write_input_tokens: TokenCount | None = None
     request_id: str | None = None
     model: str | None = None
     session_id: str | None = None
@@ -245,6 +247,8 @@ class TokenUsage(BaseModel):
     total_tokens: TokenCount | None = None
     input_tokens: TokenCount | None = None
     output_tokens: TokenCount | None = None
+    cached_input_tokens: TokenCount | None = None
+    cache_write_input_tokens: TokenCount | None = None
 
     @property
     def known_tokens(self) -> int:

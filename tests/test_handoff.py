@@ -183,14 +183,15 @@ def test_approval_noop_and_changed_tree_revalidation_keep_test_history(demo: Pat
         assert connection.exec_driver_sql("SELECT count(*) FROM test_runs").scalar_one() == 2
 
 
-def test_codex_uses_native_resume_only_for_its_saved_session(
+def test_codex_uses_fresh_assessment_and_records_cache_with_the_checkpoint(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     session = "0199a213-81c0-7800-8aa1-bbab2a035a53"
+    new_session = "0199a213-81c0-7800-8aa1-bbab2a035a54"
     calls = []
     monkeypatch.setattr(codex, "which", lambda _: sys.executable)
     monkeypatch.setattr(codex.CodexCli, "_probe", lambda *args: subprocess.CompletedProcess(
-        [], 0, stdout="--json --output-schema --ignore-user-config SESSION_ID",
+        [], 0, stdout="--json --output-schema --ignore-user-config --skip-git-repo-check --config --disable",
     ))
     stub = tmp_path / "codex_stub.py"
     stub.write_text(f"""
@@ -198,28 +199,39 @@ import json
 from pathlib import Path
 import sys
 
-args = sys.argv[1:]
+attempt, target, *args = sys.argv[1:]
 assert args[:5] == ['--sandbox', 'read-only', '--ask-for-approval', 'never', 'exec']
 assert args[-1] == '-'
-assert sys.stdin.buffer.read()
+assert 'resume' not in args and '--skip-git-repo-check' in args
+assert not Path.cwd().is_relative_to(Path(target))
+assert not (Path.cwd() / 'AGENTS.md').exists()
+assert 'shell_tool' in args and 'project_doc_max_bytes=0' in args
+context = json.loads(sys.stdin.buffer.read())
+assert 'dirty_paths' not in context and 'base_head' not in context
 schema = json.loads(Path(args[args.index('--output-schema') + 1]).read_text(encoding='utf-8'))
 assert schema['additionalProperties'] is False
-print(json.dumps({{'type': 'thread.started', 'thread_id': '{session}'}}), flush=True)
-if 'resume' not in args:
+instruction = next(option.split('=', 1)[1] for option in args if option.startswith('model_instructions_file='))
+assert 'Use no tools' in Path(json.loads(instruction)).read_text(encoding='utf-8')
+if attempt == '1':
+    print(json.dumps({{'type': 'thread.started', 'thread_id': '{session}'}}), flush=True)
     print(json.dumps({{'type': 'turn.failed', 'error': {{'message': 'quota exhausted'}}}}), flush=True)
     sys.exit(1)
-assert args[-2] == '{session}'
+assert context['remaining_steps']
+print(json.dumps({{'type': 'thread.started', 'thread_id': '{new_session}'}}), flush=True)
 final = Path(args[args.index('-o') + 1])
 final.write_text(json.dumps({{'step': 'analyze_goal', 'summary': 'Codex continuation.'}}), encoding='utf-8')
-print(json.dumps({{'type': 'turn.completed', 'usage': {{'input_tokens': 2, 'output_tokens': 3}}}}), flush=True)
+print(json.dumps({{'type': 'turn.completed', 'usage': {{
+    'input_tokens': 2, 'output_tokens': 3, 'cached_input_tokens': 1, 'cache_write_input_tokens': 1,
+}}}}), flush=True)
 """, encoding="utf-8")
     run_process = codex._run
 
     def execute(args, root, prompt, timeout):
         calls.append((args, prompt))
-        return run_process([sys.executable, "-B", str(stub), *args[1:]], root, prompt, timeout)
+        return run_process([sys.executable, "-B", str(stub), str(len(calls)), str(workspace), *args[1:]], root, prompt, timeout)
 
     monkeypatch.setattr(codex, "_run", execute)
+    (workspace / "AGENTS.md").write_text("Unexpected project instructions", encoding="utf-8")
     (workspace / ".agentnexus" / "providers.yaml").write_text("providers: [{id: codex, kind: codex}]\n", encoding="utf-8")
     started = get_record(cli(workspace, "run", "Continue this goal", "--provider", "codex"))
     assert started.task.status == TaskStatus.handoff_required
@@ -227,11 +239,26 @@ print(json.dumps({{'type': 'turn.completed', 'usage': {{'input_tokens': 2, 'outp
     resumed = get_record(cli(workspace, "resume", started.run.id, "--provider", "codex"))
     assert resumed.task.status == TaskStatus.waiting_for_approval
     assert resumed.run.tokens_used == 5
+    assert resumed.provider_attempts[-1].session_id == new_session
+    assert resumed.provider_attempts[-1].usage.cached_input_tokens == 1
+    assert resumed.provider_attempts[-1].usage.cache_write_input_tokens == 1
+    store = SqliteRunStore(workspace / ".agentnexus" / "state.sqlite")
+    assert store.load_run(resumed.run.id).provider_attempts == resumed.provider_attempts
     assert len(calls) == 2
     assert calls[0][0][1:6] == list(codex.SAFE_FLAGS)
     assert "resume" not in calls[0][0]
-    assert "resume" in calls[1][0] and calls[1][0][-2:] == [session, "-"]
+    assert "resume" not in calls[1][0] and session not in calls[1][0]
     assert "remaining_steps" in calls[1][1]
+
+
+def test_codex_rejects_tool_activity_with_a_completed_turn() -> None:
+    result = codex.CodexResult(returncode=0, stdout="")
+    events = [
+        {"type": "item.started", "item": {"type": "command_execution"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 257, "cached_input_tokens": 128, "output_tokens": 3}},
+    ]
+    assert codex._failure_kind(result, events).value == "permission_denied"
+    assert codex._usage(events).known_tokens == 260
 
 
 def test_missing_codex_publishes_manual_package(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:

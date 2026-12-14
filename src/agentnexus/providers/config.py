@@ -143,7 +143,7 @@ def select_provider(
         return FakeProvider()
     profile = load_profiles(workspace).get(provider_id)
     if isinstance(profile, CodexProfile):
-        return CodexContinuation(CodexCli(workspace.root, profile.id), package, session_id)
+        return CodexContinuation(CodexCli(workspace.root, profile.id), package)
     if isinstance(profile, (ClaudeProfile, AntigravityProfile)):
         factory = ClaudeCode if isinstance(profile, ClaudeProfile) else AntigravityCli
         adapter = factory(workspace, profile.id, package, session_id)

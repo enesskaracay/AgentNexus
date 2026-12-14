@@ -8,6 +8,94 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 
 ## Son doğrulanan durum
 
+### 25.000 token bütçesiyle canlı Codex → Antigravity devri
+
+Tekrarlanabilir Windows komutları ve paylaşılabilir canlı sonuç özeti [ana README’ye](README.md#windows-demosu--canlı-codex--antigravity-devri) eklendi. [Demo çalıştırıcısının](examples/taskflow/run_handoff_demo.py) `start` ve `switch-to-agy` adımları geçici bir Windows dizininde sağlayıcı dublörleri ve beş gerçek TaskFlow testiyle doğrulandı. Devir ve Antigravity testlerinde `17 passed in 30.78s` görüldü. README’deki canlı sayılar aşağıdaki özgün koşudan geliyor.
+
+**14 Aralık 2026.** Geçici TaskFlow kopyasında `Add task priority` görevi `bbfb6efe74df44bea47d4fc1cf77db59`, çalıştırma `92205725c5eb4d16b15c884e11e21fac` ile tamamlandı. 25.000 token sınırı yalnızca kopyanın `.agentnexus/config.toml` dosyasına yazıldı. Varsayılan 8.000 token sınırı ve çağrı öncesi bütçe kontrolü korundu.
+
+| Gerçek CLI | Girdi | Çıktı | Önbellek okuması | Toplam | Kalan bütçe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Codex 0.177.4 | 4.355 | 44 | 0 | 4.399 | 20.601 |
+| Antigravity 1.5.30 | 12.618 | 304 | 0 | 12.922 | 7.679 |
+| Birikimli | 16.973 | 348 | 0 | **17.321** | **7.679** |
+
+- Codex’in değerlendirmesiyle Backend `implement-priority` adımı bir kez çalıştı. Geçici çalıştırıcı `2f31d9cdabe5461cab5e6622fc4467cd` checkpoint’ini kaydetti ve çıktı. Devir ayrı bir komutla **elle tetiklendi**. İkinci süreç SQLite’tan aynı görev ve çalıştırmayı yükledi, taşınabilir checkpoint’i Antigravity’ye verdi ve `plan_workflow` için yeni değerlendirme aldı. Antigravity giriş ve kota yoklamalarından geçti, 20.601 kalan token karşısında 13.171 girdi tahmini ve 1.024 çıktı rezerviyle çağrı öncesi kontrolü geçti. Canlı Antigravity yanıtı doğrulandı ve Antigravity aynı çalıştırmanın son sağlayıcısı olarak kaydedildi.
+- Codex oturumu `01a27488-c81c-7801-997e-0a0560d96286` ve Antigravity oturumu `7e6a8f7a-5842-4175-b3e8-315714eb032b` sayaçları defterle eşleşti. Antigravity tek model yanıtı verdi. 358 baytlık AgentNexus istemi transkriptte CLI ekleriyle 780 bayttı. Önceki canlı Antigravity denemesine göre girdi 3.146, toplam 3.866 token düştü. CLI’nin bildirdiği 245 düşünme tokenı, 304 çıktı tokenının içinde. Kota kesintisi simüle edilmedi.
+- Backend tekrarlanmadı. HEAD `77d6572`, indeks ve staged, unstaged ve untracked yerel işaretler korundu. Checkpoint sonrasında Backend dosyasına eklenen yerel satır da korundu. İş akışının değiştirdiği dosyalar `taskflow/api.py` ve `tests/test_priority.py` ile sınırlı kaldı. Antigravity değerlendirmesinden sonra AgentNexus QA, pytest ve incelemeyi tamamladı. Gerçek pytest **5 geçti**. Çalışma alanı kilidi bırakıldıktan sonra ayrı `review` komutuyla aynı çalıştırmada çıkış kodu `0`, `approval_current=true`, testin checkpoint özetiyle eşleşmesi ve `waiting_for_approval` durumu doğrulandı. Otomatik commit veya push yapılmadı.
+- Kanıt dizini `.venv/taskflow-agy-live-1d34735771/`. `paused-proof.json` Backend checkpoint’ini, `final-run.json` aynı çalıştırmanın son durumunu, `native-counters.json` kaynak sayaçları, `review.json` inceleme çıktısını ve `pytest.xml` gerçek test raporunu içeriyor. Codex ve Antigravity adımlarının araç çalıştırma süreleri sırasıyla 7,24 ve 12,91 saniyeydi. Bu süreler elle tetiklenen geçişin bekleme aralığını içermez.
+
+### Antigravity girdi incelemesi ve çağrı öncesi bütçe kontrolü
+
+**14 Aralık 2026.** Eski canlı çalıştırma `92cbc005e5ff40f68dbf7c135568eb61` için AgentNexus checkpoint’i ve Antigravity CLI 1.5.30 oturumunun yerel transkripti karşılaştırıldı. CLI iki model çağrısı kaydetti.
+
+| Eski Antigravity oturumu | Bildirilen girdi | Bildirilen önbellek okuması | Bildirilen çıktı | Bildirilen toplam |
+| --- | ---: | ---: | ---: | ---: |
+| İlk değerlendirme | 12.813 | 0 | 800 | 13.613 |
+| CLI’nin `finish` biçimlendirme turu | 2.951 | 10.764 | 224 | 3.175 |
+| Toplam | 15.764 | 10.764 | 1.024 | 16.788 |
+
+- Transkriptteki ilk 1.019 baytlık kullanıcı mesajının 597 baytı AgentNexus’tan geldi. Bunun 219 baytı değerlendirme talimatı, 287 baytı checkpoint JSON’u ve kalanı hedef, adım, düzeltme alanı ve JSON yapısıydı. CLI bu mesajın önüne ve sonuna toplam 422 bayt ekledi. AgentNexus ayrıca CLI’ye 243 baytlık çıktı şeması verdi ve CLI ilk yanıttan sonra 279 baytlık bir `finish` mesajı üretti. Repo dosyalarının içerikleri AgentNexus istemine girmedi. Sistem bağlamının ve araç tanımlarının kesin token payı transkriptte ayrı sayaç olarak görünmüyor. Bayt ölçümleri token kotalarına çevrilmedi. Önbellek okuması ayrı kaydedildi ve CLI’nin **16.788** toplamına yeniden eklenmedi. [Headless çıktı ve kullanım sayaçları](https://antigravity.google/docs/cli/headless/) · [Etkileşimli bağlam paneli](https://antigravity.google/docs/cli/commands/context)
+- Adaptör ilk mesajı **597 bayttan 358 bayta** düşürdü. Hedef, değerlendirilecek adım, tamamlanan ve kalan adımlar ile atanmış dosya yolları korunuyor. Git HEAD değerleri AgentNexus’un yerel denetiminde kalıyor. CLI’ye şema verilmediği için gözlenen `finish` biçimlendirme turunu doğuran mekanizma devreden çıkarıldı. Terminal `response` alanı `StepResult` şeması ve istenen tam adımla doğrulanıyor. Yeni biçimin gerçek Antigravity token tasarrufu henüz ölçülmedi.
+- Kurulu CLI yardımında ve resmî CLI referansında tam girdi sayacı veya model çıktısı için token üst sınırı bulunamadı. `usage --json` hesap kotasını gösteriyor. `1.5.30` için çağrı öncesi hesap önceki ilk model çağrısının 12.813 bildirilmiş girdi tokenını başlangıç payı olarak alıyor, yeni mesajın UTF-8 bayt sayısını ihtiyat payı olarak ekliyor ve çıktı için 1.024 token ayırıyor. Başlangıç payı eski istemi de içeriyor ve tek sürüm/oturum gözlemine dayanıyor. Başka sürümlerde yalnızca görünür mesajın baytları ve çıktı rezervi kullanılıyor. Model, hesap ayarları ve oturum geçmişi bu tahmine dahil edilemiyor. Bu rezerv CLI’nin uyguladığı bir sınır değil. Gerçek kullanım ancak yanıt veya tamamlanan akış adımları geldiğinde hesaplanabiliyor. İşlem yarıda kesilir ve sayaç dönmezse kesin kullanım bilinmiyor. Yerel konuşma devamında bütün oturumun toplamı yerine, CLI’nin o akışta bildirdiği tamamlanmış adımlar sayılıyor. [CLI referansı](https://antigravity.google/docs/cli/reference/) · [Kota sorgusu](https://antigravity.google/docs/cli/commands/usage/)
+
+**Yeni canlı TaskFlow koşusu.** Görev `f73b4f6434c546fb8a356e9594be53dd`, çalıştırma `7c2654a8db3f4837a20fd809fc1f0f0f`, Backend checkpoint’i `f03c06ed01fa4eb9a3c8f64998e0ef4f`. Geçici kopyada 8.000 token bütçesi korundu. Codex 4.351 girdi, 47 çıktı ve toplam **4.398 token** bildirdi. Önbellek okuması ve yazması sıfırdı. Kalan bütçe **3.602 token**.
+
+- Antigravity 1.5.30 giriş, yetenek ve kota sorgusu yoklamalarını geçti. Geçiş **elle tetiklendi**. Aynı görev ve çalıştırma kimliğinde yapılan model denemesi ön kontrolde `budget_exhausted` ile durdu. Hesaplanan 13.171 girdi tahmini ve 1.024 çıktı rezervi, kalan 3.602 tokenı aştı. Antigravity model süreci açılmadı, model oturumu ve kullanımı oluşmadı. Kota kesintisi simüle edilmedi.
+- Gerçek pytest ve inceleme bağlantısını bağımsız doğrulamak için aynı çalıştırma, kayıtlı Codex değerlendirmesiyle elle sürdürüldü. Backend toplam bir kez çalıştı. HEAD, indeks, staged, unstaged ve untracked işaretler ile checkpoint sonrasında Backend dosyasına eklenen yerel satır doğrulandı. QA sonrası gerçek pytest **5 geçti**, çıkış kodu `0` ve `review` çıktısında `approval_current=true`. Bu sonuç yerel devam akışını doğruluyor. Antigravity ile yeni biçimde başarılı canlı model devri açık.
+- Geçici kanıt dizini `.venv/taskflow-agy-budget-f655315dfd/`. `paused-proof.json` checkpoint’i, `preflight-proof.json` bütçe reddini, `evidence.json` inceleme sonucunu ve `pytest.xml` gerçek test raporunu içeriyor. Uçtan uca kontroller 16,97 saniye sürdü. Geçici Windows profilindeki Antigravity ve devir testlerinde `17 passed in 30.39s`, tüm regresyonda `86 passed in 112.96s` görüldü. Ana depodaki önceki çalışma değişiklikleri korundu. Commit ve push yapılmadı.
+
+### Canlı Codex → Antigravity devri
+
+**14 Aralık 2026.** Ayrı TaskFlow kopyasında `Add task priority` görevi `0a137e05be6c4732a815c486670d16e2`, çalıştırma `92cbc005e5ff40f68dbf7c135568eb61` ve 8.000 token bütçesiyle denendi. Onaylı Windows hesap ortamında Antigravity 1.5.30 giriş, yetenek ve hesap kotası yoklamalarını geçti. Codex ve Antigravity için birer gerçek model çağrısı kaydedildi.
+
+| Araç | Bildirilen girdi | Bildirilen çıktı | Bildirilen toplam | Birikimli kullanım | Kalan bütçe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Codex | 4.363 | 45 | 4.408 | 4.408 | 3.592 |
+| Antigravity | 15.764 | 1.024 | 16.788 | 21.196 | 0 |
+
+- Codex değerlendirmesi kabul edildi. AgentNexus `implement-priority` adımını bir kez çalıştırdı ve `c2020623277949918c421f6ccb3a858f` checkpoint’inde durdu. Backend dosyasına checkpoint sonrasında eklenen yerel satır dahil, staged, unstaged ve untracked işaretler, HEAD `77d6572` ve Git indeksi korundu.
+- Geçiş **elle tetiklendi**. Standart `resume` kayıtlı değerlendirmeyi yeniden kullanıyor. Geçici doğrulama çalıştırıcısı aynı görev, çalıştırma, tamamlanan adımlar ve kullanım defteriyle AgentNexus’un devam API’sinden kalan adımlar için yeni bir Antigravity değerlendirmesi istedi. Tamamlanan Backend tekrar yürütülmedi. İki gerçek sağlayıcı denemesi aynı SQLite çalıştırmasına kaydedildi.
+- Antigravity kullanım bildirimi, kalan 3.592 tokenı 13.196 token aştı. AgentNexus, çağrı döndükten sonra birikimli bütçeyi denetleyerek değerlendirmeyi `budget_exhausted` ile reddetti. Sağlayıcı kota kesintisi simüle edilmedi. Kalan QA, pytest ve inceleme adımları yürütülmedi. Ayrı `review` kontrolünde `test_run=null` ve `approval_current=false` görüldü.
+- Geçici kanıt dizini `.venv/taskflow-live-devir-6dd8f20e2c/`. `paused-proof.json` durdurulan checkpoint’i, `evidence.json` son durumu, `taskflow/HANDOFF.md` kopyalanabilir devam metnini içerir. Ana depoda bu kayıt güncellendi ve önceki kod değişiklikleri korundu. Commit ve push yapılmadı.
+
+### Codex bağlam ve token incelemesi
+
+**14 Aralık 2026.** Özgün TaskFlow çalıştırması `b5b94ee0e0fa4c1a922b59d544d77b9b` ile Codex oturumu `01a27423-b120-70c3-b05b-179daac7f62f` karşılaştırıldı. Ayrı dar kapsamlı doğrulamanın çalıştırma kimliği `39bc527d8fae4151a0b51bd900503bf0`, Codex oturumu `01a27435-b878-78c3-8451-14cb0d9a8015`.
+
+| Gerçek Codex koşusu | Girdi toplamı | Önbellekten okunan girdi | Önbelleksiz girdi | Önbelleğe yazılan girdi | Çıktı | Toplam |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Özgün | 57.078 | 42.624 | 14.454 | 0 | 278 | 57.356 |
+| Dar kapsamlı | 4.355 | 0 | 4.355 | 0 | 43 | 4.398 |
+
+- Özgün oturumun dört model çağrısının ayrı toplamları 14.179, 14.264, 14.402 ve 14.511 tokendı. Bunların toplamı terminal kullanımına ve SQLite’taki tek kullanım satırına eşit. Önbellekten okunan 42.624 token 57.078 girdinin içinde. Eski SQLite kaydı bu kırılımı saklamadığı için sayı doğrudan kaynak oturumdan doğrulandı. Ayrıca kurulu Codex 0.177.4’ün terminal olayının yerel Codex oturumu sürdürülünce birikimli sayaç taşıyabildiği kaynak kodda doğrulandı. [Codex 0.177.4 sayaç uygulaması](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/exec/src/event_processor_with_jsonl_output.rs) · [Önbellek sayımı](https://developers.openai.com/api/docs/guides/agents-api/observability)
+- AgentNexus eski isteme hedef ve adımın yanında tamamlanan ve kalan adımları, iki HEAD değerini, değişen yolları ve atanmış yolları koymuştu. Dosya içerikleri doğrudan bu isteme eklenmedi. Codex, geçici TaskFlow reposunun `AGENTS.md` içeriğini kendisi bağlama aldı ve varsayılan geliştirici/araç talimatlarını ekledi. Üç başarısız araç çağrısında `ARCHITECTURE.md`, `TASKS.md`, `HANDOFF.md`, `.agentnexus/workflows/task-priority.yaml`, `taskflow/api.py` ve `tests/test_api.py` okunmaya çalışıldı. Çağrılar dosya içeriği döndürmedi. İlk model çağrısı bile 14.101 girdi tokenı kullanmıştı. [Codex proje talimatlarının keşfi](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+- [Codex adaptörü](src/agentnexus/coding_tools/codex.py), AgentNexus adım değerlendirmesini repo dışındaki geçici dizinde, kısa değerlendirme talimatıyla ve dosya eki olmadan açıyor. Bağlam hedef, adım ve varsa kalan, tamamlanan ve atanmış adım metadatasıyla sınırlı. Proje talimatları ve beceri kataloğu yüklenmiyor. Kabuk, uygulama, eklenti, bellek ve hedef araçları kapalı. Araç olayı sonucu reddettirir. AgentNexus checkpoint’i korunur ve her değerlendirme yeni bir Codex oturumuna gider. `0009_token_cache` migrasyonu önbellek okuma ve yazma sayılarını saklar ve bütçeye yeniden eklemez. [Codex yapılandırması](https://learn.chatgpt.com/docs/config-file/config-reference)
+- Gerçek dar TaskFlow denemesinde 8.000 token sınırı korundu ve geçici kopya tek model denemesiyle sınırlandı. Kaynak oturumda bir model çağrısı, sıfır araç çağrısı ve sıfır repo talimatı görüldü. SQLite satırı 4.355 girdi, 43 çıktı ve toplam 4.398 token gösterdi. Toplam önceki denemeden yaklaşık %92,3 düşük. `review` çıktısında `5 passed in 0.02s` ve `approval_current=true` doğrulandı. HEAD, indeks ve önceden hazırlanmış, hazırlanmamış ve izlenmeyen yerel işaretler korundu.
+- Antigravity’ye canlı devir bu adımda yapılmadı. Özgün checkpoint ve 57.356 tokenlık defteri korundu. Çalıştırma bazında toplam bütçe uygulandığı için özgün çalışma, mevcut 8.000 sınırıyla sağlayıcı değişiminde de yeni model çağrısı başlatamaz. Dar deneme ayrı bir çalıştırma ve bütçeyi değiştirmeden tamamlandı.
+- Geçici Windows profilinde devir ve sağlayıcı odak koşusu `22 passed in 22.90s`, genel regresyon `83 passed in 118.57s` sonucunu verdi. `git diff --check` temiz.
+
+### Araçlar arası TaskFlow devri
+
+**14 Aralık 2026.** AgentNexus `main` dalı `77d6572` commit’indeydi ve başlangıçta çalışma ağacı temizdi. TaskFlow kopyaları var olan yerel commit’ten geçici Git depolarına hazırlandı. Yeni commit ve push oluşturulmadı. Ana depoda bu devir kaydı güncellendi.
+
+| Gerçek CLI | Yoklama ve açık koşul |
+| --- | --- |
+| Codex 0.177.4 | `CODEX_HOME` mevcut hesap dizinine açıkça ayarlanınca giriş, salt okunur yapılandırılmış çalışma ve kimlikle devam seçenekleri doğrulandı. |
+| Antigravity 1.5.30 | Gerekli headless, şema ve izin seçenekleri bulundu. `agy login --status` giriş olmadığını bildirdi. |
+| GitHub Copilot 1.0.125 | Gerekli seçenekler bulundu. Kimlik doğrulama yoklaması giriş olmadığını bildirdi. |
+| Cursor Agent | PATH’te Agent CLI bulunamadı. Yerel Agent CLI kurulumu ve oturum doğrulaması açık. |
+| Claude Code | PATH’te CLI bulunamadı. Kurulum ve oturum doğrulaması açık. |
+
+**Canlı Codex.** TaskFlow’daki `Add task priority`, görev `2477e8bd627245099fad00de556963db` ve çalıştırma `b5b94ee0e0fa4c1a922b59d544d77b9b` altında başlatıldı. Sandbox içindeki ilk işlem Codex durum dizinine erişemedi. Onaylı yeniden denemede yalnızca erişilebilir geçici TaskFlow kopyasına yönelik bir Git sahiplik istisnası kullanıldı. Gerçek model denemesi 15,061 saniyede 57.078 girdi ve 278 çıktı olmak üzere 57.356 token bildirdi. AgentNexus’un 8.000 token bütçesi, sağlayıcının kota durumundan bağımsız olarak, değerlendirmeyi Backend’den önce durdurdu. Daha yüksek bütçeyle model çağrısı tekrarlanmadı. Aynı görev ve çalıştırma kimliğiyle `pause`, `handoff` ve `review` çalıştı. HEAD, indeks ve yerel işaret dosyaları korundu. Canlı incelemede test sonucu henüz yoktu. İkinci hazır araç bulunamadığından canlı araçlar arası devir açık.
+
+**Dublör ve gerçek test kanıtı.**
+
+- Backend sonrasında checkpoint’e alınan TaskFlow çalıştırması `a36af070a03c414dadc7d14359aae3e5`, aynı görev ve çalıştırma kimliğiyle devam etti. `switch-provider agy` seçimi sıradaki model adımı için kaydedildi. Hazır model değerlendirmesi yeniden kullanıldığı için ikinci CLI çağrısı yapılmadı. Backend yalnızca bir kez yürütüldü. Checkpoint sonrasındaki yerel kod notu, HEAD, indeks, staged, unstaged ve untracked işaretler korundu. `review` ekranında gerçek pytest sonucu `5 passed in 0.02s` ve güncel onay kanıtı görüldü.
+- Ayrı bir çalıştırmada Codex dublörü **simüle kota kesintisi** döndürdü. Model adımı tamamlanmadan duraklatılan `0bb59535c9f94e03a909d2c27cac1460`, aynı görev ve çalıştırma kimliğiyle Antigravity dublörüne geçti. Yerel farklar, HEAD ve indeks korundu. AgentNexus kalan adımları ve gerçek pytest’i yürüttü. `review` ekranı çıkış kodu 0, güncel Git doğrulaması ve `approval_current=true` gösterdi. Antigravity koşusunda ham pytest çıktısı gizlilik ayarı gereği saklanmadı.
+
+Canlı Codex devir paketi `.venv/handoff-check-ce411f9b80/live-codex/HANDOFF.md` altında tutuluyor. Öncelikli canlı ikili için Antigravity girişi ve Codex değerlendirmesinin TaskFlow kopyasındaki token bütçesine sığması gerekiyor.
+
 ### GitHub Copilot CLI devri
 
 - [Copilot adaptörü](src/agentnexus/coding_tools/copilot.py) sürümü ve gerekli programatik seçenekleri yoklar. GitHub hesabıyla `copilot login` üzerinden OAuth girişi yapılabilir. CLI ayrıca `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` ve belgelenen kayıtlı oturum seçeneklerini kullanabilir. AgentNexus doğrulanmış giriş durumunu CLI’ın stdio sunucusunda `auth.getStatus` ile okur. `0008_copilot_probes` migrasyonu yoklama metadatasını saklar. Ham hesap ve süreç çıktıları saklanmaz. Belgeler 14 Aralık 2026’da kontrol edildi. [Kimlik doğrulama](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli) · [Programatik CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference)
@@ -125,7 +213,7 @@ providers:
 - [Çalışma alanı kilidi](src/agentnexus/workspace/lease.py) aynı anda tek yürütücüyü kabul ediyor. `pause` etkin çalışmaya SQLite üzerinden istek bırakıyor ve yürütücü son kalıcı adım sınırında duruyor. `resume` bekleyen işlemleri sürdürüyor.
 - [Sağlayıcı geçişi](src/agentnexus/interfaces/continuation.py) kota ve uygun hata sınıflarında yapılandırılmış profilleri sırayla yokluyor. `switch-provider` sıradaki model isteğinin seçimini kaydediyor. Token kullanımı tüm geçişlerde birikimli. Otomatik geçiş aynı komutun kalan süre bütçesini kullanıyor. Elle devam yeni bir süre penceresi açıyor.
 - `handoff` mevcut hedef Git durumunu son checkpoint’le karşılaştırıyor. SQLite’a kaydedilen paket HEAD, değişen yollar, biten ve kalan işler, test kanıtı, düzenleme sınırları ve kopyalanabilir devam metni içeriyor. Hedefte kullanıcıya ait `HANDOFF.md` varsa çıktı `.agentnexus/HANDOFF.md` altına yazılıyor.
-- [Codex adaptörü](src/agentnexus/coding_tools/codex.py) yeni CLI çalışmasında JSONL ve yapılandırılmış çıktı kullanıyor. Yalnız aynı profilin kayıtlı oturum kimliği varsa `exec resume` çağırıyor. Codex değerlendirmesi salt okunur. Dosya değişiklikleri AgentNexus’un görev yollarıyla sınırlandırdığı iş akışından yürütülüyor. Kurulu `0.177.4` CLI’ın yardım çıktısı gerekli seçenekleri doğruladı. Bu ortamda `login status` kullanıcı dizinini bulamadı ve canlı çağrı yerine subprocess dublörü kullanıldı. [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive)
+- Aşama 5’te [Codex adaptörü](src/agentnexus/coding_tools/codex.py) JSONL, yapılandırılmış çıktı ve aynı profilin kayıtlı Codex oturumuyla devamı ekledi. Token incelemesinden sonra AgentNexus değerlendirmeleri, taşınabilir checkpoint’le beslenen yeni Codex oturumlarını kullanıyor. Dosya değişiklikleri AgentNexus’un görev yollarıyla sınırlandırdığı iş akışından yürütülüyor. [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive)
 - [SQLite 0004](src/agentnexus/memory/migrations/versions/0004_handoff.py) kontrol isteklerini ve paketleri kalıcı hale getiriyor, yeniden doğrulama sırasında önceki test çalıştırmalarını saklıyor. `review` Git değişiklik özetini ve kanıtı gösteriyor, `approve` güncel anlık görüntüyü `completed` olarak işaretliyor. `status` ve `history` çalıştırma kimliğini ve son durumu gösteriyor.
 
 ## Aşama 4 değişiklikleri
@@ -173,7 +261,7 @@ Devam komutlarında `[RUN_ID]` verilmezse son checkpoint alınan çalışma seç
 .\.venv\Scripts\agentnexus.exe approve --workspace 'C:\hedef-repo'
 ```
 
-Codex seçimini etkinleştirmek için hedef `.agentnexus/providers.yaml` içindeki `providers` listesine `id: codex` ve `kind: codex` olan bir profil ekle. `resume --provider codex` mevcut yerel CLI oturumunu ve izin desteğini yoklar. Manuel yol için `resume --provider manual` paketi yayımlar.
+Codex seçimini etkinleştirmek için hedef `.agentnexus/providers.yaml` içindeki `providers` listesine `id: codex` ve `kind: codex` olan bir profil ekle. `resume --provider codex` yerel CLI girişini ve izin desteğini yoklar. Model adımı açıksa AgentNexus checkpoint’inden yeni bir değerlendirme başlatır. Manuel yol için `resume --provider manual` paketi yayımlar.
 
 - Son regresyon koşusu `50 passed in 133.11s` sonucunu verdi. [Devralma testleri](tests/test_handoff.py) aktif duraklatma, önceki yanıtın kullanılması, dış düzenlemeyi koruma, kota geçişi, onay sonrası yeniden doğrulama ve Codex oturum kimliğini doğruladı. Anahtarsız TaskFlow demosu ayrıca `5 passed in 0.03s` verdi.
 - Kurulu `agentnexus.exe` ile geçici Git deposunda manuel paket, sağlayıcı seçimi, aynı run kimliğiyle devam, inceleme, onay ve tekrar `resume` denendi. `0003` şemasından yükseltmede eski checkpoint ve test çıktısı doğrulandı. Wheel içinde Codex adaptörü ve `0004_handoff` migrasyonu yer alıyor. `git diff --check` ve `pip check` temiz.
@@ -245,9 +333,11 @@ command = ["python", "-m", "pytest", "-q"]
 
 ## Sıradaki adım
 
+- Canlı Codex → Antigravity devri 25.000 tokenlık geçici koşuda tamamlandı. Varsayılan 8.000 tokenlık koşuda geçiş açık. Önceki 8.000 tokenlık denemede Codex sonrasında kalan 3.602 token için ön kontrol Antigravity çağrısını engelledi.
+- Önceki 57.356 tokenlık özgün checkpoint’in kullanım defteri korunuyor. Tamamlanmış değerlendirme yeniden kullanıldığında ikinci bir model çağrısı yapılmadığını raporda belirt.
 - GitHub Copilot CLI oturumu açıldıktan sonra `providers probe copilot` ve test komutu yapılandırılmış bir geçici TaskFlow deposunda küçük bir devir çalıştır. Gerçek hesap kotası ile model çıktısını dublör sonuçlarından ayrı kaydet.
 - Cursor Agent oturumu doğrulandığında test komutu ayarlanmış geçici TaskFlow deposunda küçük bir `resume --provider cursor` çalıştır ve gerçek Ask sonuç akışını doğrula.
-- Oturum açılmış bir Antigravity hesabıyla `providers probe agy`, ardından test komutu ayarlanmış geçici TaskFlow deposunda küçük bir `run --provider agy` veya `resume --provider agy` çalıştır. Canlı izin, kota ve konuşma devamını dublör sonuçlarından ayrı kaydet.
+- Antigravity’nin taşınabilir checkpoint devri ve terminal JSON yanıtı canlı doğrulandı. Aynı Antigravity konuşmasının `--conversation` ile devamında adım bazlı sayaçlar ve gerçek kota kesintisi açık.
 - Claude Code için [canlı demo doğrulaması](examples/taskflow/README.md#with-claude-code-installed) açık. Kurulu ve oturum açılmış bir Claude CLI gerektiriyor.
 
 ## Güncelleme kuralı
