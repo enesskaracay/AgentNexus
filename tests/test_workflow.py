@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from shutil import copytree, ignore_patterns
+from shutil import copyfile, copytree, ignore_patterns
 from subprocess import run
 import sys
 
@@ -17,6 +17,7 @@ from agentnexus.memory.sqlite import SqliteRunStore
 from agentnexus.orchestration.workflow import load_workflow
 from agentnexus.providers.fake import FakeProvider
 from agentnexus.workspace.git import GitWorkspace
+from test_kernel import repo
 
 
 @pytest.fixture
@@ -77,7 +78,7 @@ def test_priority_workflow_runs_dependency_order_and_persists_results(demo: Path
 def test_new_manifest_can_handle_readme_without_other_roles_or_tests(demo: Path) -> None:
     config = demo / ".agentnexus"
     (config / "agents" / "release_writer.yaml").write_text(
-        "id: release_writer\npermissions: [read, report, write]\n", encoding="utf-8"
+        "id: release_writer\npermissions: [read, report, write]\nskills: [readme-usage]\n", encoding="utf-8"
     )
     recipe = config / "workflows" / "readme.yaml"
     recipe.write_text(recipe.read_text(encoding="utf-8").replace("agent: documentation", "agent: release_writer"),
@@ -85,7 +86,8 @@ def test_new_manifest_can_handle_readme_without_other_roles_or_tests(demo: Path)
     runner = CliRunner()
     listed = runner.invoke(app, ["agents", "list", "--workspace", str(demo)])
     assert listed.exit_code == 0, listed.output
-    assert {"id": "release_writer", "permissions": ["read", "report", "write"]} in json.loads(listed.stdout)
+    assert {"id": "release_writer", "permissions": ["read", "report", "write"],
+            "skills": ["readme-usage"]} in json.loads(listed.stdout)
 
     source = demo / "taskflow" / "api.py"
     original = source.read_bytes()
@@ -99,6 +101,80 @@ def test_new_manifest_can_handle_readme_without_other_roles_or_tests(demo: Path)
     assert source.read_bytes() == original
     assert not (demo / "tests" / "test_priority.py").exists()
     assert "Call `create_task(title)`" in (demo / "README.md").read_text(encoding="utf-8")
+
+
+def test_documentation_skill_only_updates_readme_and_can_repeat(demo: Path) -> None:
+    runner = CliRunner()
+    readme = demo / "README.md"
+    original = readme.read_text(encoding="utf-8").replace("\n", "\r\n").encode()
+    readme.write_bytes(original)
+    workspace = GitWorkspace.discover(demo)
+    before = workspace.capture()[0]
+    result = runner.invoke(app, ["run", "Sadece README", "--workspace", str(demo)])
+    assert result.exit_code == 0, result.output
+    record = RunRecord.model_validate_json(result.stdout)
+    assert record.task.status == TaskStatus.waiting_for_approval and record.test_run is None
+    step, = record.run.workflow.tasks
+    assert (step.actor, step.skill, step.status) == ("documentation", "readme-usage", WorkflowTaskStatus.completed)
+    assert record.task.completed_steps == [step.id] and not record.task.remaining_steps
+    after = workspace.capture()[0]
+    assert after.head == before.head and after.index_digest == before.index_digest
+    assert {p for p in before.files.keys() | after.files.keys() if before.files.get(p) != after.files.get(p)} == {"README.md"}
+    updated = readme.read_bytes()
+    assert updated.startswith(original + b"\r\n## Usage\r\n\r\n")
+    assert b'create_task("Write release notes")' in updated
+    assert "Skill `readme-usage`" in (demo / "HANDOFF.md").read_text(encoding="utf-8")
+
+    repeated = runner.invoke(app, ["run", "Update README only", "--workspace", str(demo)])
+    assert repeated.exit_code == 0, repeated.output
+    assert readme.read_bytes() == updated
+
+
+def test_skill_can_be_copied_to_another_target_repository(repo: Path) -> None:
+    runner = CliRunner()
+    initialized = runner.invoke(app, ["init", "--workspace", str(repo)])
+    assert initialized.exit_code == 0, initialized.output
+    source = Path(__file__).resolve().parents[1] / "examples/taskflow/.agentnexus"
+    config = repo / ".agentnexus"
+    copyfile(source / "agents/documentation.yaml", config / "agents/documentation.yaml")
+    copyfile(source / "skills/readme-usage.yaml", config / "skills/readme-usage.yaml")
+    (config / "workflows").mkdir()
+    (config / "workflows/usage.yaml").write_text("""
+id: usage
+steps:
+  - id: add-project-usage
+    kind: skill
+    agent: documentation
+    skill: readme-usage
+    writable_paths: [README.md]
+    content: Run `example --help` to list options.
+""", encoding="utf-8")
+    result = runner.invoke(app, ["run", "Document this project", "--workflow", "usage", "--workspace", str(repo)])
+    assert result.exit_code == 0, result.output
+    assert (repo / "README.md").read_text(encoding="utf-8") == (
+        "Initial content\n\n## Usage\n\nRun `example --help` to list options.\n"
+    )
+
+
+@pytest.mark.parametrize(("problem", "message"), [
+    ("role", "is not assigned skill 'readme-usage'"),
+    ("file", "Missing skill 'readme-usage'"),
+    ("path", "outside its assigned paths"),
+])
+def test_readme_skill_needs_role_binding_definition_and_path_allowlist(demo: Path, problem: str, message: str) -> None:
+    config = demo / ".agentnexus"
+    if problem == "role":
+        (config / "agents/documentation.yaml").write_text("id: documentation\npermissions: [read, report, write]\n", encoding="utf-8")
+    elif problem == "file":
+        (config / "skills/readme-usage.yaml").unlink()
+    else:
+        recipe = config / "workflows/readme.yaml"
+        recipe.write_text(recipe.read_text(encoding="utf-8").replace("[README.md]", "[taskflow/api.py]"), encoding="utf-8")
+    workspace = GitWorkspace.discover(demo)
+    before = workspace.capture()[0]
+    result = CliRunner().invoke(app, ["run", "Update README only", "--workspace", str(demo)])
+    assert result.exit_code == 1 and message in result.stderr
+    assert workspace.capture()[0] == before
 
 
 @pytest.mark.parametrize(("problem", "message"), [

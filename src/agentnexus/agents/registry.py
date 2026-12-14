@@ -17,6 +17,7 @@ class AgentManifest(BaseModel):
 
     id: Identifier
     permissions: frozenset[Permission]
+    skills: frozenset[Identifier] = frozenset()
 
 
 class AgentRegistry:

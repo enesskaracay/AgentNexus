@@ -8,6 +8,14 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 
 ## Son doğrulanan durum
 
+### Documentation için taşınabilir README skill’i
+
+**14 Aralık 2026.** [Documentation manifesti](examples/taskflow/.agentnexus/agents/documentation.yaml) `readme-usage` skill’ini yetkilendiriyor. [Skill YAML’ı](examples/taskflow/.agentnexus/skills/readme-usage.yaml) mevcut `.agentnexus/skills/` dizininden yükleniyor. [README iş akışı](examples/taskflow/.agentnexus/workflows/readme.yaml), aynı rol ve `README.md` yazma yoluyla skill’i çağırıyor. Projeye özel bölüm metni iş akışının `content` alanında. [Kullanım](README.md#documentation--readme-kullanım-bölümü)
+
+- Planlayıcı skill’i manifest bağlaması, okuma ve yazma izinleri ve adımın yazılabilir dosyalarıyla birlikte doğruluyor. Düzenleme `ToolGateway` üzerinden yapılıyor. Skill kimliği çalıştırma planında ve hedefin `HANDOFF.md` dosyasında görünür. Skill tanımı da yeni iş akışı parmak izine dahil ediliyor. Skill kullanmayan tarifler önceki parmak izlerini koruyor.
+- README’deki komutlar ayrı bir geçici TaskFlow kopyasında çalıştırıldı. `document-create-task` adımı `documentation` rolü ve `readme-usage` skill’iyle tamamlandı. Git farkı sadece `README.md` idi. Backend, QA ve test aşaması çalışmadı. Tekrar çalıştırma bölümü çoğaltmadı, CRLF satır sonları ve var olan metin korundu. Aynı skill YAML’ı ayrı bir hedefte başka kullanım metniyle çalıştı. Manifest bağı eksik olduğunda, skill dosyası eksik olduğunda veya izinli yol uyuşmadığında düzenleme başlamadan durdu.
+- İş akışı ve Claude subprocess dublörüyle Documentation doğrulaması **15 passed in 22.02s**. Ayrı bir kontrolde YAML’daki başlığı değiştirmek hem yazılan başlığı hem tarif parmak izini değiştirdi. Çakışan mevcut başlıkta README korunarak işlem durdu. Daha önce kaydedilmiş TaskFlow öncelik checkpoint’inin tarif parmak izi eşleşti ve anahtarsız öncelik demosunda **5 passed in 0.02s** görüldü. Genel regresyon **99 passed in 171.18s** ve `git diff --check` temiz.
+
 ### İlk hook · MCP araç tamamlanma olayları
 
 **14 Aralık 2026.** [Araç tamamlanma hook’u](src/agentnexus/interfaces/tool_hooks.py) yalnızca MCP `git_status` çağrısına bağlı. İzin denetimini ve Git okumasını kapsayan süre monoton saatten milisaniye olarak ölçülüyor. Mevcut SQLite `events` kaydına `tool_completed` türüyle araç adı, ajan rolü, süre ve araç sonucu yazılıyor. Araç girdisi, ham çıktı ve istisna metni bu kayda eklenmiyor.

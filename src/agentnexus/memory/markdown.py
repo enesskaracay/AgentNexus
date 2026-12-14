@@ -140,6 +140,8 @@ def _workflow_details(record: RunRecord) -> str:
     lines = [f"Workflow `{plan.id}` · Orchestrator `{plan.orchestrator}`"]
     for task in plan.tasks:
         lines.append(f"\n### {task.id}\n\nActor `{task.actor}` · Status `{task.status.value}`")
+        if task.skill is not None:
+            lines.append(f"\nSkill `{task.skill}`")
         if task.depends_on:
             lines.append("\nDependencies\n\n" + _items(task.depends_on))
         if task.writable_paths:

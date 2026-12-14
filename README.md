@@ -84,3 +84,21 @@ $target = 'C:\hedef-repo'
 ```
 
 Örnek kayıt `{"kind":"tool_completed","tool_name":"git_status","agent_role":"reviewer","duration_ms":42,"status":"succeeded"}`. Araç durumları `succeeded`, `denied` ve `failed` olabilir. Hook hatasında araç yanıtı korunur ve ayrı bir `tool_hook_failed` olayı yazılır. SQLite hata olayını da alamazsa yalnızca güvenli olay metadatası stderr’e yazılır.
+
+## Documentation · README kullanım bölümü
+
+`readme-usage` skill’i hedef reponun kökündeki `README.md` dosyasına kısa bir `## Usage` bölümü ekler. Documentation manifesti skill’i `skills` listesinde yetkilendirir. İş akışı adımı `kind: skill`, `skill: readme-usage` ve `writable_paths: [README.md]` alanlarını kullanır. Kullanım metni adımın `content` alanından gelir.
+
+AgentNexus kökünden TaskFlow’un geçici bir kopyasında çalıştırın.
+
+```powershell
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+$demo = Join-Path $env:TEMP ('agentnexus-readme-' + [guid]::NewGuid().ToString('N'))
+& $python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'examples/taskflow'); from run_demo import prepare_demo; prepare_demo(Path(sys.argv[1]))" $demo
+& $python -B -m agentnexus.interfaces.cli run 'Update README only' --workspace $demo
+git -C $demo diff -- README.md
+```
+
+Sonuçta Documentation adımı `readme-usage` skill’iyle tamamlanır. Değişiklik `README.md` ile sınırlıdır ve Backend ile QA çalışmaz. Aynı bölümü yeniden çalıştırmak ikinci bir kopya eklemez. Var olan `## Usage` başlığı farklı içerik taşıyorsa düzenleme durur ve mevcut metin korunur.
+
+Başka bir hedefte `init` çalıştırdıktan sonra [skill YAML’ını](examples/taskflow/.agentnexus/skills/readme-usage.yaml) `.agentnexus/skills/` dizinine, [Documentation manifestini](examples/taskflow/.agentnexus/agents/documentation.yaml) `.agentnexus/agents/` dizinine kopyalayın. [README tarifini](examples/taskflow/.agentnexus/workflows/readme.yaml) `.agentnexus/workflows/` dizinine alın ve `content` değerini o projeye göre değiştirin. Hedef README’nin UTF-8 olması gerekir.

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
+import json
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -10,7 +11,8 @@ from agentnexus.agents.registry import AgentRegistry
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.models import Identifier, Permission, REVIEWER_PERMISSIONS, WorkflowPlan, WorkflowTask
 from agentnexus.harness.tools import ToolGateway
-from agentnexus.orchestration.recipe import EditSpec, ReviewSpec, VerifySpec, WorkflowRecipe, WorkflowStep
+from agentnexus.orchestration.recipe import EditSpec, ReviewSpec, SkillEditSpec, VerifySpec, WorkflowRecipe, WorkflowStep
+from agentnexus.orchestration.skills import ReadmeSectionSkill, append_section, load_skill
 from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY
 from agentnexus.workspace.yaml import read_yaml
 
@@ -21,12 +23,16 @@ WORKFLOW_ID = TypeAdapter(Identifier)
 
 @dataclass(frozen=True)
 class AgentStage:
-    spec: EditSpec | ReviewSpec
+    spec: EditSpec | SkillEditSpec | ReviewSpec
     tools: ToolGateway
+    skill: ReadmeSectionSkill | None = None
 
     def execute(self) -> str:
         if isinstance(self.spec, EditSpec):
             return _edit_file(self.spec, self.tools)
+        if isinstance(self.spec, SkillEditSpec):
+            assert self.skill is not None
+            return append_section(self.skill, self.spec.content, self.tools)
         for check in self.spec.checks:
             if check.contains not in self.tools.read_text(check.path):
                 raise AgentNexusError(f"Review check failed in '{check.path}'. Expected: {check.contains!r}.")
@@ -55,16 +61,29 @@ def load_workflow(
 
     tasks = []
     stages: list[AgentStage | VerifySpec] = []
+    skills: dict[str, ReadmeSectionSkill] = {}
     for step in _ordered_steps(recipe, has_test_command):
         writable_paths = []
+        skill = None
+        task_kind = step.kind
         if isinstance(step, VerifySpec):
             actor = "harness"
             stages.append(step)
         else:
             actor = step.agent
-            if isinstance(step, EditSpec):
+            if isinstance(step, (EditSpec, SkillEditSpec)):
                 manifest = registry.require(actor, Permission.read, Permission.write)
-                if step.path not in step.writable_paths:
+                if isinstance(step, SkillEditSpec):
+                    if step.skill not in manifest.skills:
+                        raise AgentNexusError(f"Agent '{actor}' is not assigned skill '{step.skill}'.")
+                    if step.skill not in skills:
+                        skills[step.skill] = load_skill(workspace, step.skill)
+                    skill = skills[step.skill]
+                    path = skill.path
+                    task_kind = "edit"
+                else:
+                    path = step.path
+                if path not in step.writable_paths:
                     raise AgentNexusError(f"Edit '{step.id}' targets a file outside its assigned paths.")
                 writable_paths = step.writable_paths
                 permissions = manifest.permissions
@@ -72,12 +91,16 @@ def load_workflow(
                 manifest = registry.require(actor, Permission.read, Permission.report)
                 permissions = manifest.permissions & REVIEWER_PERMISSIONS
             tools = ToolGateway(workspace, actor, permissions=permissions, writable_paths=tuple(writable_paths))
-            stages.append(AgentStage(step, tools))
+            stages.append(AgentStage(step, tools, skill))
         tasks.append(WorkflowTask(
-            id=step.id, actor=actor, kind=step.kind, depends_on=step.depends_on, writable_paths=writable_paths,
+            id=step.id, actor=actor, kind=task_kind, depends_on=step.depends_on, writable_paths=writable_paths,
+            skill=skill.id if skill is not None else None,
         ))
 
-    digest = sha256(recipe.model_dump_json().encode("utf-8")).hexdigest()
+    recipe_data = recipe.model_dump_json()
+    if skills:
+        recipe_data += "\n" + json.dumps({key: skill.model_dump() for key, skill in skills.items()}, sort_keys=True)
+    digest = sha256(recipe_data.encode("utf-8")).hexdigest()
     plan = WorkflowPlan(id=recipe.id, orchestrator=recipe.orchestrator, tasks=tasks, recipe_digest=digest)
     return PlannedWorkflow(plan=plan, stages=tuple(stages))
 

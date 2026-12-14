@@ -336,6 +336,7 @@ class WorkflowTask(BaseModel):
     kind: Literal["edit", "test", "review"]
     depends_on: list[Identifier] = Field(default_factory=list)
     writable_paths: list[str] = Field(default_factory=list)
+    skill: Identifier | None = None
     status: WorkflowTaskStatus = WorkflowTaskStatus.pending
     summary: str | None = None
 

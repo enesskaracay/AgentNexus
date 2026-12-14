@@ -10,7 +10,7 @@ From the AgentNexus project root, run this demo with the Python environment that
 
 The demo makes a temporary Git repository from this fixture and prints its location. It asks AgentNexus to add a TaskFlow priority field. The orchestrator resolves the recipe, Backend updates `taskflow/api.py`, QA creates `tests/test_priority.py`, the harness runs pytest, and Reviewer records checks before the task reaches `waiting_for_approval`. Inspect `HANDOFF.md` or `git diff` in the temporary repository.
 
-On an initialized demo copy, `agentnexus run "Update README only"` selects the documentation workflow. It uses the additional agent from `.agentnexus/agents/documentation.yaml`.
+On an initialized demo copy, `agentnexus run "Update README only"` selects the documentation workflow. The Documentation agent uses the `readme-usage` skill declared in `.agentnexus/agents/documentation.yaml` to append a short `Usage` section. The example text comes from `.agentnexus/workflows/readme.yaml`. Backend and QA do not run.
 
 ## Claude Code demo on Windows
 

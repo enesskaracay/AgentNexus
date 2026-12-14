@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agentnexus.domain.models import Identifier
 
@@ -26,6 +26,14 @@ class EditSpec(StepSpec):
     content: Nonempty
 
 
+class SkillEditSpec(StepSpec):
+    kind: Literal["skill"]
+    agent: Identifier
+    writable_paths: list[Nonempty] = Field(min_length=1)
+    skill: Identifier
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class VerifySpec(StepSpec):
     kind: Literal["test"]
 
@@ -43,7 +51,7 @@ class ReviewSpec(StepSpec):
     checks: list[ReviewCheck] = Field(min_length=1)
 
 
-WorkflowStep = Annotated[EditSpec | VerifySpec | ReviewSpec, Field(discriminator="kind")]
+WorkflowStep = Annotated[EditSpec | SkillEditSpec | VerifySpec | ReviewSpec, Field(discriminator="kind")]
 
 
 class WorkflowRecipe(BaseModel):

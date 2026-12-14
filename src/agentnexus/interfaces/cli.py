@@ -233,7 +233,8 @@ def list_agents(workspace: WorkspaceOption = Path(".")) -> None:
     except (AgentNexusError, OSError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
-    profiles = [{"id": manifest.id, "permissions": sorted(manifest.permissions)}
+    profiles = [{"id": manifest.id, "permissions": sorted(manifest.permissions),
+                 **({"skills": sorted(manifest.skills)} if manifest.skills else {})}
                 for manifest in registry.manifests.values()]
     typer.echo(json.dumps(profiles, indent=2))
 

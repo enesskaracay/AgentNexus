@@ -53,9 +53,10 @@ class ToolGateway:
     def command(self) -> tuple[str, ...]:
         return self._test_command
 
-    def read_text(self, path: str) -> str:
+    def read_text(self, path: str, *, preserve_newlines: bool = False) -> str:
         self._require(Permission.read, "read_text")
-        return self._path(path, "read_text").read_text(encoding="utf-8")
+        with self._path(path, "read_text").open(encoding="utf-8", newline="" if preserve_newlines else None) as stream:
+            return stream.read()
 
     def git_status(self) -> dict[str, str]:
         self._require(Permission.read, "git_status")
