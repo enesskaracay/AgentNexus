@@ -2,16 +2,47 @@
 
 AgentNexus, model değerlendirmelerini yerel Git çalışma alanına bağlı iş akışlarıyla yürütür. Checkpoint, sağlayıcı denemeleri ve test kanıtları aynı çalıştırmaya kaydedilir.
 
-## Windows demosu · Canlı Codex → Antigravity devri
+## Windows kurulumu ve anahtarsız demolar
 
-TaskFlow’a öncelik alanı ekleyen demo, Backend tamamlanınca durur. İkinci komutla devri **elle tetiklersiniz**. Antigravity aynı AgentNexus çalıştırmasında yeni bir değerlendirme yapar ve AgentNexus kalan QA, pytest ve inceleme adımlarını yürütür.
-
-**Ön koşullar.** PowerShell, Python 3.11 veya üstü, Git ve `PATH` üzerinde yerel `codex.exe` ile `agy.exe` gerekir. Her iki CLI’da da oturum açık ve model kotası kullanılabilir olmalıdır. AgentNexus depo kökünde şu komutları çalıştırın.
+PowerShell, Python 3.11 veya üstü ve Git gerekir. AgentNexus kaynak dizininde çalıştırın. Bu kurulum pytest’i ve yerel MCP demosu için gereken SDK’yı da yükler.
 
 ```powershell
 py -3 -m venv .venv
 $python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-& $python -m pip install -e '.[dev]'
+& $python -m pip install -e '.[dev,mcp]'
+& $python -m pip check
+```
+
+**TaskFlow.** Bu komut geçici bir Git deposunda öncelik iş akışını çalıştırır. Beş pytest testi geçer ve görev `waiting_for_approval` durumuna ulaşır.
+
+```powershell
+& $python -B examples\taskflow\run_demo.py
+```
+
+**Elle görev devri.** Ayrı bir TaskFlow kopyası hazırlayın. `manual` ile başlatılan çalıştırma, `handoff_required` durumunu ve `HANDOFF.md` dosyasını bırakır. Bu komut için çıkış kodu `1` beklenir. `resume` ve `review` aynı hedefteki son çalıştırmayı kullanır. Devam sonunda aynı `run_id`, `approval_current: true` ve beş başarılı pytest testi görülür.
+
+```powershell
+$offlineDemo = Join-Path $env:TEMP ('agentnexus-offline-handoff-' + [guid]::NewGuid().ToString('N'))
+& $python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'examples/taskflow'); from run_demo import prepare_demo; prepare_demo(Path(sys.argv[1]))" $offlineDemo
+& $python -B -m agentnexus.interfaces.cli run 'Add task priority' --provider manual --workspace $offlineDemo
+& $python -B -m agentnexus.interfaces.cli resume --provider fake --workspace $offlineDemo
+& $python -B -m agentnexus.interfaces.cli review --workspace $offlineDemo
+```
+
+**Regresyon testleri.** Aşağıdaki komut sağlayıcı dublörleriyle otomatik geçişi ve yerel MCP testlerini de çalıştırır. Her koşu için yeni bir geçici dizin seçerek önceki pytest dizinlerinin izinlerinden bağımsız çalışır.
+
+```powershell
+$pytestTemp = Join-Path $env:TEMP ('agentnexus-pytest-' + [guid]::NewGuid().ToString('N'))
+& $python -B -m pytest -q -p no:cacheprovider --basetemp $pytestTemp
+```
+
+## Windows demosu · Canlı Codex → Antigravity devri
+
+TaskFlow’a öncelik alanı ekleyen demo, Backend tamamlanınca durur. İkinci komutla devri **elle tetiklersiniz**. Antigravity aynı AgentNexus çalıştırmasında yeni bir değerlendirme yapar ve AgentNexus kalan QA, pytest ve inceleme adımlarını yürütür.
+
+**Ön koşullar.** Yukarıdaki kurulumu tamamlayın. `PATH` üzerinde yerel `codex.exe` ve `agy.exe` gerekir. Her iki CLI’da da oturum açık ve model kotası kullanılabilir olmalıdır. AgentNexus depo kökünde araçları kontrol edin.
+
+```powershell
 codex --version
 codex login status
 agy --version
@@ -39,15 +70,15 @@ Başarılı çalıştırmada `run_id` değişmez, Backend bir kez çalışır ve
 
 ### Paylaşılabilir canlı sonuç özeti
 
-Doğrulanan Windows koşusunda elle tetiklenen devir başarılı oldu. Backend bir kez çalıştı ve beş gerçek pytest testi inceleme ekranına yansıdı.
+0.1.0 için temiz Windows kurulumundaki canlı devir 23,22 saniyede tamamlandı ve sağlayıcı tekrarı yapılmadı. Backend bir kez çalıştı ve beş gerçek pytest testi inceleme ekranına yansıdı.
 
 | CLI | Girdi | Çıktı | Toplam |
 | --- | ---: | ---: | ---: |
-| Codex 0.177.4 | 4.355 | 44 | 4.399 |
-| Antigravity 1.5.30 | 12.618 | 304 | 12.922 |
-| Birikimli | 16.973 | 348 | 17.321 |
+| Codex 0.177.4 | 4.323 | 47 | 4.370 |
+| Antigravity 1.5.30 | 12.574 | 270 | 12.844 |
+| Birikimli | 16.897 | 317 | 17.214 |
 
-25.000 token bütçesinden 7.679 token kaldı. Bu sayılar ölçülen tek koşuya aittir.
+25.000 token bütçesinden 7.786 token kaldı. Bu sayılar ölçülen tek koşuya aittir.
 
 ### Test dublörleri ve açık canlı kontroller
 
@@ -55,7 +86,8 @@ Doğrulanan Windows koşusunda elle tetiklenen devir başarılı oldu. Backend b
 - **Açık canlı kontroller.** Antigravity’de `--conversation` ile aynı yerel konuşmanın sürdürülmesi ve gerçek kota kesintisi açık. Claude Code, Cursor Agent ve GitHub Copilot CLI için oturum açılmış uçtan uca canlı devir doğrulamaları da bekliyor.
 
 ```powershell
-& $python -B -m pytest -q tests\test_handoff.py tests\test_antigravity.py
+$pytestTemp = Join-Path $env:TEMP ('agentnexus-pytest-' + [guid]::NewGuid().ToString('N'))
+& $python -B -m pytest -q --basetemp $pytestTemp tests\test_handoff.py tests\test_antigravity.py
 ```
 
 [Diğer TaskFlow demoları](examples/taskflow/README.md)
@@ -64,12 +96,10 @@ Doğrulanan Windows koşusunda elle tetiklenen devir başarılı oldu. Backend b
 
 Tek araç `git_status`, başlatırken seçilen hedef reponun değişen yollarını ve iki karakterli Git durum kodlarını döndürür. Varsayılan oturum rolü Reviewer’dır ve araç için Reviewer manifestinde `read` izni gerekir. Rol ve hedef repo MCP isteğiyle değiştirilemez. Git durumu alt modül taraması ve indeks yazımı kapalı olarak okunur. [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Git durum kodları](https://git-scm.com/docs/git-status#_short_format)
 
-AgentNexus kökünden, önceden `init` ile hazırlanmış hedef Git reposunun kökünü kullanın.
+AgentNexus kökünden, anahtarsız devir için yukarıda hazırlanmış `$offlineDemo` kopyasını kullanın. Başka bir hedef Git reposu için önce `agentnexus init --workspace <repo-kökü>` çalıştırın ve örnekteki `$target` atamasını o kökle değiştirin.
 
 ```powershell
-$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-& $python -m pip install -e '.[mcp]'
-$target = 'C:\hedef-repo'
+$target = $offlineDemo
 & $python -m agentnexus.interfaces.cli mcp git-status --workspace $target
 ```
 

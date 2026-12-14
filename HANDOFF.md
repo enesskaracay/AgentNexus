@@ -8,6 +8,25 @@ Cursor’un [mimari planı](<C:/Users/EXCALIBUR/.cursor/plans/agentnexus_archite
 
 ## Son doğrulanan durum
 
+### 0.1.0 ilk sürüm doğrulaması
+
+**14 Aralık 2026.** `2993d4d` kaynak arşivi `.git`, sanal ortam veya önceki demo kaydı içermeyen geçici bir Windows dizinine açıldı. [Ana README’deki kurulum](README.md#windows-kurulumu-ve-anahtarsız-demolar) ile yeni bir sanal ortam oluşturuldu ve `pip install -e '.[dev,mcp]'` çalıştırıldı. `pip check` geçti. Venv oluşturma, kurulum ve bağımlılık kontrolü toplam **64,49 saniye** sürdü. README’ye anahtarsız TaskFlow, `manual → fake` devri ve MCP hedefini yeniden kullanma adımları eklendi.
+
+| Tür | Kontrol | Tamamlanan | Tekrar | Süre | Doğrulanan sonuç |
+| --- | --- | ---: | ---: | ---: | --- |
+| Anahtarsız | TaskFlow | 1/1 | 0 | 5,66 sn | 5 pytest, onay bekliyor |
+| Anahtarsız | `manual → fake` | 1/1 | 0 | 7,47 sn | Aynı çalıştırma, 5 pytest, güncel inceleme |
+| Yerel | Reviewer MCP `git_status` | 1/1 | 0 | 4,44 sn | İş ağacı ve indeks aynı, başarılı hook olayı |
+| Anahtarsız | Documentation `readme-usage` | 1/1 | 0 | 3,56 sn | Yalnızca `README.md`, tek Documentation adımı |
+| Dublör | Codex → Antigravity | 1/1 | 0 | 7,20 sn | Aynı çalıştırma, Git korunuyor, 5 gerçek pytest |
+| Canlı | Codex → Antigravity | 1/1 | 0 | 23,22 sn | Elle geçiş, Backend bir kez, Git korunuyor, 5 gerçek pytest |
+
+- Süreler hazırlık ve sonuç kontrolünü içeriyor. Tekrar, aynı sağlayıcının aynı koşuda yeniden çağrılması anlamında kullanıldı. `manual` adımındaki beklenen çıkış kodu `1` ve sonraki `resume` aynı çalıştırmanın parçası. Anahtarsız uygulama koşuları sıfır model tokenı kaydetti.
+- Gerçek Codex 0.177.4 **4.323 girdi**, **47 çıktı**, **4.370 toplam**. Gerçek Antigravity 1.5.30 **12.574 girdi**, **270 çıktı**, **12.844 toplam**. Her ikisi sıfır önbellek okuması bildirdi. İki sağlayıcı denemesi tamamlandı, **17.214 toplam** ve 25.000 tokenlık demo bütçesinden **7.786 kalan** kaydedildi. Varsayılan bütçe 8.000 token. Dublör koşusunda iki çağrı **4.399** ve **12 sentetik token** bildirdi. Bu sayılar canlı kullanıma dahil değil.
+- İlk genel test komutunda pytest, önceki bir Windows oturumundan kalan ortak `pytest-of-*` dizinine erişemedi ve 91 test kurulumda durdu. README’nin test komutuna her çalıştırmada yeni bir `--basetemp` yolu eklendi. Aynı temiz kurulumda bir yeniden çalıştırmayla **99 passed in 171.50s** görüldü. `git diff --check` temiz. Bu doğrulama kapsamında **0.1.0 sürüm engeli bulunmadı**.
+- Ölçüm özetleri `%TEMP%\agentnexus-release-ebf224ffd484\` altındaki `offline-evidence.json`, `double-evidence.json` ve `native-evidence.json` dosyalarına kaydedildi.
+- **Açık canlı doğrulamalar.** Antigravity’nin aynı yerel konuşmayı `--conversation` ile sürdürmesi ve gerçek kota kesintisi. Varsayılan 8.000 tokenla ikinci canlı model değerlendirmesinin sığdığı bir Codex → Antigravity koşusu. Claude Code, Cursor Agent ve GitHub Copilot CLI için oturum açılmış uçtan uca devirler. Otomatik geçiş ve simüle kota davranışları dublörlerle doğrulanıyor.
+
 ### Documentation için taşınabilir README skill’i
 
 **14 Aralık 2026.** [Documentation manifesti](examples/taskflow/.agentnexus/agents/documentation.yaml) `readme-usage` skill’ini yetkilendiriyor. [Skill YAML’ı](examples/taskflow/.agentnexus/skills/readme-usage.yaml) mevcut `.agentnexus/skills/` dizininden yükleniyor. [README iş akışı](examples/taskflow/.agentnexus/workflows/readme.yaml), aynı rol ve `README.md` yazma yoluyla skill’i çağırıyor. Projeye özel bölüm metni iş akışının `content` alanında. [Kullanım](README.md#documentation--readme-kullanım-bölümü)
