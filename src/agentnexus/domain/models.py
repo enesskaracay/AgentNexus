@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -43,6 +43,70 @@ class AdapterCapabilities(BaseModel):
     programmatic_start: bool
     enforces_read_only: bool
     supports_resume: bool = False
+
+
+class ClaudeProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    provider_id: str
+    checked_at: datetime
+    documentation_checked_on: date
+    cli_version: str | None = None
+    status: Literal["missing_cli", "not_authenticated", "unsupported_feature", "probe_failed", "ready"]
+    authentication: Literal["authenticated", "not_authenticated", "unknown"] = "unknown"
+    missing_flags: tuple[str, ...] = ()
+    structured_output: bool = False
+    tool_restrictions: bool = False
+    supports_resume: bool = False
+    quota_query: Literal["unsupported"] = "unsupported"
+    quota_events: Literal["documented_unverified"] = "documented_unverified"
+
+
+class AntigravityProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    provider_id: str
+    checked_at: datetime
+    documentation_checked_on: date
+    cli_version: str | None = None
+    status: Literal["missing_cli", "not_authenticated", "unsupported_feature", "probe_failed", "ready"]
+    authentication: Literal["authenticated", "not_authenticated", "unknown"] = "unknown"
+    missing_flags: tuple[str, ...] = ()
+    structured_output: bool = False
+    tool_restrictions: bool = False
+    supports_resume: bool = False
+    quota_query: Literal["not_checked", "unsupported", "advertised", "available", "query_failed"] = "not_checked"
+
+
+class CursorProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    provider_id: str
+    checked_at: datetime
+    documentation_checked_on: date
+    cli_version: str | None = None
+    status: Literal["missing_cli", "not_authenticated", "unsupported_feature", "probe_failed", "ready"]
+    authentication: Literal["authenticated", "not_authenticated", "unknown"] = "unknown"
+    api_key_configured: bool = False
+    missing_features: tuple[str, ...] = ()
+
+
+class CopilotProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    provider_id: str
+    checked_at: datetime
+    documentation_checked_on: date
+    cli_version: str | None = None
+    status: Literal["missing_cli", "not_authenticated", "unsupported_feature", "probe_failed", "ready"]
+    authentication: Literal["authenticated", "not_authenticated", "unknown"] = "unknown"
+    missing_features: tuple[str, ...] = ()
+    native_resume_advertised: bool = False
+    quota_query: Literal["not_checked", "unsupported", "available", "query_failed"] = "not_checked"
 
 
 class Task(BaseModel):
@@ -95,6 +159,18 @@ class WorkspaceFingerprint(BaseModel):
     head: str
     files: dict[str, str]
     digest: str
+    index_digest: str | None = None
+    path_status: dict[str, str] = Field(default_factory=dict)
+
+
+class WorkspaceVerification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    baseline: WorkspaceFingerprint
+    allowed_paths: list[str]
+    changed_paths: list[str] = Field(default_factory=list)
+    git_verified: bool = False
+    tests_passed: bool = False
 
 
 class PathChange(BaseModel):
@@ -186,6 +262,7 @@ class ProviderErrorCode(StrEnum):
     transport = "transport"
     refused = "refused"
     budget_exhausted = "budget_exhausted"
+    permission_denied = "permission_denied"
 
 
 class ProviderAttempt(BaseModel):
@@ -228,6 +305,7 @@ class TestRun(BaseModel):
     timed_out: bool = False
     error: str | None = None
     verified_digest: str | None = None
+    private_output: bool = False
 
 
 class WorkflowTaskStatus(StrEnum):
@@ -274,6 +352,7 @@ class Run(BaseModel):
     workflow: WorkflowPlan | None = None
     external_delta: ExternalDelta | None = None
     approved_at: datetime | None = None
+    workspace_verification: WorkspaceVerification | None = None
 
 
 class RunRecord(BaseModel):

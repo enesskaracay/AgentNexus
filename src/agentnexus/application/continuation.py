@@ -43,11 +43,13 @@ def test_is_current(record: RunRecord, fingerprint: WorkspaceFingerprint, comman
 
 
 def can_reuse_result(record: RunRecord, fingerprint: WorkspaceFingerprint, command: tuple[str, ...]) -> bool:
-    verification_required = requires_tests(record) or (record.run.workflow is None and bool(command))
+    evidence = record.run.workspace_verification
+    verification_required = evidence is not None or requires_tests(record) or (record.run.workflow is None and bool(command))
     return (
         record.task.status in (TaskStatus.waiting_for_approval, TaskStatus.completed)
         and record.checkpoint.head == fingerprint.head
         and record.checkpoint.fingerprint.digest == fingerprint.digest
+        and (evidence is None or (evidence.git_verified and evidence.tests_passed))
         and (not verification_required or test_is_current(record, fingerprint, command))
     )
 

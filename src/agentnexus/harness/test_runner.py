@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryFile
 
 from agentnexus.domain.models import TestRun
-from agentnexus.harness.process import stop_process
+from agentnexus.harness.process import platform_environment, stop_process
 
 
 def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestRun:
@@ -30,8 +30,9 @@ def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestR
                 [executable, *attempt.command[1:]],
                 cwd=root,
                 stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=errors,
+                stdout=subprocess.DEVNULL if attempt.private_output else output,
+                stderr=subprocess.DEVNULL if attempt.private_output else errors,
+                env=platform_environment() if attempt.private_output else None,
                 start_new_session=os.name != "nt",
             ) as process:
                 try:
@@ -44,7 +45,7 @@ def execute_tests(root: Path, attempt: TestRun, timeout_seconds: float) -> TestR
                     stop_process(process)
                     raise
         except (OSError, ValueError) as exc:
-            error = str(exc)
+            error = "Could not start the configured test command." if attempt.private_output else str(exc)
 
         output.seek(0)
         errors.seek(0)

@@ -1,15 +1,20 @@
 """Load named inference profiles without reading credentials until selection."""
 
+from collections.abc import Callable
 from typing import Annotated, Literal
 import os
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from agentnexus.coding_tools.antigravity import AntigravityCli
+from agentnexus.coding_tools.claude import ClaudeCode
 from agentnexus.coding_tools.codex import CodexCli, CodexContinuation
+from agentnexus.coding_tools.copilot import CopilotCli
+from agentnexus.coding_tools.cursor import CursorAgent
 from agentnexus.domain.errors import AgentNexusError, ProviderUnavailable
 from agentnexus.domain.handoff import HandoffPackage
-from agentnexus.domain.models import Identifier
+from agentnexus.domain.models import AntigravityProbe, ClaudeProbe, CopilotProbe, CursorProbe, Identifier
 from agentnexus.domain.ports import ModelProvider
 from agentnexus.providers.fake import FakeProvider
 from agentnexus.providers.openai_compatible import OpenAICompatibleProvider, ResponseFormat, TokenLimitField
@@ -71,7 +76,38 @@ class CodexProfile(BaseModel):
     kind: Literal["codex"]
 
 
-Profile = Annotated[FakeProfile | CompatibleProfile | CodexProfile, Field(discriminator="kind")]
+class ClaudeProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Identifier
+    kind: Literal["claude"]
+
+
+class AntigravityProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Identifier
+    kind: Literal["antigravity"]
+
+
+class CursorProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Identifier
+    kind: Literal["cursor"]
+
+
+class CopilotProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: Identifier
+    kind: Literal["copilot"]
+
+
+Profile = Annotated[
+    FakeProfile | CompatibleProfile | CodexProfile | ClaudeProfile | AntigravityProfile | CursorProfile | CopilotProfile,
+    Field(discriminator="kind"),
+]
 
 
 class ProviderConfig(BaseModel):
@@ -80,8 +116,8 @@ class ProviderConfig(BaseModel):
     providers: list[Profile]
 
 
-def load_profiles(workspace: GitWorkspace) -> dict[str, FakeProfile | CompatibleProfile | CodexProfile]:
-    profiles: dict[str, FakeProfile | CompatibleProfile | CodexProfile] = {"fake": FakeProfile(id="fake", kind="model")}
+def load_profiles(workspace: GitWorkspace) -> dict[str, Profile]:
+    profiles: dict[str, Profile] = {"fake": FakeProfile(id="fake", kind="model")}
     path = workspace.managed_path(PROVIDERS_NAME)
     try:
         config = read_yaml(path, ProviderConfig)
@@ -101,12 +137,27 @@ def load_profiles(workspace: GitWorkspace) -> dict[str, FakeProfile | Compatible
 
 def select_provider(
     workspace: GitWorkspace, provider_id: str, *, package: HandoffPackage | None = None, session_id: str | None = None,
+    record_probe: Callable[[ClaudeProbe | AntigravityProbe | CursorProbe | CopilotProbe], None] | None = None,
 ) -> ModelProvider:
     if provider_id == "fake":
         return FakeProvider()
     profile = load_profiles(workspace).get(provider_id)
     if isinstance(profile, CodexProfile):
         return CodexContinuation(CodexCli(workspace.root, profile.id), package, session_id)
+    if isinstance(profile, (ClaudeProfile, AntigravityProfile)):
+        factory = ClaudeCode if isinstance(profile, ClaudeProfile) else AntigravityCli
+        adapter = factory(workspace, profile.id, package, session_id)
+        if record_probe is not None:
+            record_probe(adapter.probe)
+        adapter.require_ready()
+        return adapter
+    if isinstance(profile, (CursorProfile, CopilotProfile)):
+        checkpoint_adapter = CursorAgent if isinstance(profile, CursorProfile) else CopilotCli
+        tool = checkpoint_adapter(workspace, profile.id, package)
+        if record_probe is not None:
+            record_probe(tool.probe)
+        tool.require_ready()
+        return tool
     if not isinstance(profile, CompatibleProfile):
         raise AgentNexusError(f"Unknown inference provider '{provider_id}'.")
 

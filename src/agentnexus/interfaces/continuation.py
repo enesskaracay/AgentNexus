@@ -119,7 +119,8 @@ def continue_run(
         previous = record.provider_attempts[-1] if record.provider_attempts else None
         session_id = previous.session_id if previous is not None and previous.provider_id == candidate else None
         try:
-            provider = select_provider(workspace, candidate, package=package, session_id=session_id)
+            provider = select_provider(workspace, candidate, package=package, session_id=session_id,
+                                       record_probe=store.save_provider_probe)
         except ProviderUnavailable as exc:
             typer.echo(str(exc), err=True)
             continue

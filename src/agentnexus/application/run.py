@@ -3,13 +3,15 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import os
+from pathlib import Path
 from uuid import uuid4
 
-from agentnexus.application.continuation import can_reuse_result, external_delta, prepare_remaining, requires_tests
+from agentnexus.application.continuation import can_reuse_result, external_delta, prepare_remaining, requires_tests, test_is_current
 from agentnexus.domain.errors import AgentNexusError, ProviderFailure
 from agentnexus.domain.models import (
     Checkpoint, ProviderErrorCode, Run, RunLimits, RunRecord, StepResult, Task, TaskStatus, TestRun, WorkflowPlan,
-    WorkflowTaskStatus, WorkspaceFingerprint,
+    WorkflowTaskStatus, WorkspaceFingerprint, WorkspaceVerification,
 )
 from agentnexus.domain.ports import BudgetedModelProvider, ModelProvider, RunStore, TestTool, Workspace
 from agentnexus.domain.transitions import transition
@@ -50,6 +52,8 @@ def run_goal(
         transitions=[TaskStatus.pending, initial_status],
         checkpoint=_capture(workspace, task),
     )
+    if getattr(provider, "verify_workspace", False):
+        record.run.workspace_verification = _verification(record, record.checkpoint.fingerprint)
     active = _ActiveRun(record, workspace, store, budget, on_checkpoint, stop_requested)
     active.start()
     return _drive(active, provider, workflow, tests)
@@ -71,7 +75,7 @@ def resume_goal(
     fingerprint, dirty_paths = workspace.capture()
     if can_reuse_result(record, fingerprint, command):
         return record
-    if requires_tests(record) and tests is None:
+    if (requires_tests(record) or record.run.workspace_verification is not None) and tests is None:
         raise AgentNexusError("Restore the configured test command before continuing this run.")
     _verify_plan(record.run.workflow, workflow)
     if provider is None and record.run.result is None:
@@ -84,6 +88,10 @@ def resume_goal(
     if delta is not None:
         record.run.external_delta = delta
     if provider is not None and record.run.result is None:
+        if not getattr(provider, "verify_workspace", False):
+            record.run.workspace_verification = None
+        elif record.run.workspace_verification is None or provider.id != record.run.provider_id:
+            record.run.workspace_verification = _verification(record, fingerprint)
         record.run.provider_id = provider.id
     record.run.finished_at = None
     record.run.error = None
@@ -126,9 +134,12 @@ def _drive(
     tests: TestTool | None,
 ) -> RunRecord:
     record = active.record
+    verify_workspace = record.run.workspace_verification is not None
     paused = False
     try:
         active.check_pause()
+        if verify_workspace and tests is None:
+            raise AgentNexusError("This provider requires a configured test command before approval.")
         if record.run.result is None:
             if provider is None:
                 raise AgentNexusError("Continuing the unfinished model step needs a provider.")
@@ -143,6 +154,9 @@ def _drive(
             if "run_tests" in record.task.remaining_steps:
                 active.verify(tests)
                 active.complete_step()
+        if verify_workspace and tests is not None and not requires_tests(record):
+            if not test_is_current(record, active.workspace.capture()[0], tests.command):
+                active.verify(tests)
         active.check_pause()
     except _PauseRequested:
         paused = True
@@ -214,18 +228,23 @@ class _ActiveRun:
         if tests is None:
             raise AgentNexusError("This workflow needs a configured test command.")
         self.budget.remaining_seconds()
-        attempt = TestRun(id=uuid4().hex, command=list(tests.command), started_at=datetime.now(UTC))
+        verification = self.record.run.workspace_verification
+        attempt = TestRun(id=uuid4().hex, command=list(tests.command), started_at=datetime.now(UTC),
+                          private_output=verification is not None)
         self.record.test_run = attempt
         self.checkpoint()
 
         result = tests.run_tests(attempt, self.budget.remaining_seconds())
         self.record.test_run = result
+        observed = self.workspace.capture()[0] if verification is not None else None
+        if observed is not None and observed.digest != self.record.checkpoint.fingerprint.digest:
+            raise ProviderFailure(ProviderErrorCode.permission_denied, "The test command changed the verified Git workspace.")
         if result.error is not None:
             raise AgentNexusError(result.error)
         if result.exit_code != 0:
             raise AgentNexusError(f"Test command failed with exit code {result.exit_code}.")
         self.budget.remaining_seconds()
-        result.verified_digest = self.workspace.capture()[0].digest
+        result.verified_digest = (observed or self.workspace.capture()[0]).digest
 
     def record_error(self, message: str) -> None:
         run = self.record.run
@@ -238,11 +257,15 @@ class _ActiveRun:
     def finish(self, *, paused: bool = False) -> None:
         try:
             capture = _capture(self.workspace, self.record.task)
+            self.verify_workspace(capture.fingerprint, paused=paused)
         except (AgentNexusError, OSError) as exc:
             self.record_error(f"Could not capture the final workspace: {exc}")
             capture = self.record.checkpoint.model_copy(update={
                 "id": uuid4().hex, "remaining_steps": list(self.record.task.remaining_steps),
             })
+            evidence = self.record.run.workspace_verification
+            if evidence is not None:
+                evidence.git_verified = evidence.tests_passed = False
         if paused:
             status = TaskStatus.paused
         elif self.record.run.provider_error in (ProviderErrorCode.quota_exhausted, ProviderErrorCode.rate_limited):
@@ -254,6 +277,28 @@ class _ActiveRun:
         self.change_status(status)
         self.record.run.finished_at = None if paused else datetime.now(UTC)
         self.checkpoint(capture)
+
+    def verify_workspace(self, current: WorkspaceFingerprint, *, paused: bool) -> None:
+        evidence = self.record.run.workspace_verification
+        if evidence is None:
+            return
+        baseline = evidence.baseline
+        paths = baseline.files.keys() | current.files.keys() | baseline.path_status.keys() | current.path_status.keys()
+        changed = [path for path in sorted(paths) if (
+            baseline.files.get(path), baseline.path_status.get(path),
+        ) != (current.files.get(path), current.path_status.get(path))]
+        evidence.changed_paths = changed
+        allowed = {os.path.normcase(str(Path(path))) for path in evidence.allowed_paths}
+        outside = any(os.path.normcase(str(Path(path))) not in allowed for path in changed)
+        evidence.git_verified = not outside and baseline.head == current.head and baseline.index_digest == current.index_digest
+        test = self.record.test_run
+        evidence.tests_passed = bool(test and test.finished_at and test.exit_code == 0
+                                     and not test.timed_out and test.error is None and test.verified_digest == current.digest)
+        if not evidence.git_verified:
+            self.record.run.provider_error = ProviderErrorCode.permission_denied
+            self.record_error("Git changes exceeded the task's assigned paths or changed HEAD or the index.")
+        elif not paused and self.record.run.error is None and not evidence.tests_passed:
+            self.record_error("This provider needs passing tests for the final Git workspace before approval.")
 
     def checkpoint(self, capture: Checkpoint | None = None, *, check_pause: bool = True) -> None:
         previous = self.record.checkpoint.id
@@ -287,3 +332,10 @@ def _capture(workspace: Workspace, task: Task) -> Checkpoint:
         remaining_steps=list(task.remaining_steps),
         changed_paths=changed_paths,
     )
+
+
+def _verification(record: RunRecord, baseline: WorkspaceFingerprint) -> WorkspaceVerification:
+    plan = record.run.workflow
+    pending = set(record.task.remaining_steps)
+    paths = sorted({path for step in plan.tasks if step.id in pending for path in step.writable_paths}) if plan else []
+    return WorkspaceVerification(baseline=baseline, allowed_paths=paths)

@@ -94,17 +94,20 @@ class GitWorkspace:
         excluded_paths = [f":(exclude,literal){path}" for path in sorted(excluded)]
         excluded_paths.append(f":(exclude,glob){temporary_prefix}*")
         index = _git(self.root, "ls-files", "--stage", "-z", "--", ".", *excluded_paths)
+        index_digest = hashlib.sha256(index).hexdigest()
         snapshot = json.dumps(
             {
                 "head": head,
                 "files": files,
                 "changes": changes,
-                "index": hashlib.sha256(index).hexdigest(),
+                "index": index_digest,
             },
             sort_keys=True,
         )
         digest = hashlib.sha256(snapshot.encode("ascii")).hexdigest()
-        return WorkspaceFingerprint(head=head, files=files, digest=digest), sorted(changes)
+        return WorkspaceFingerprint(
+            head=head, files=files, digest=digest, index_digest=index_digest, path_status=changes,
+        ), sorted(changes)
 
 
 def _git(cwd: Path, *args: str) -> bytes:

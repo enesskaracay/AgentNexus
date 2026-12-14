@@ -13,7 +13,10 @@ from sqlalchemy.pool import NullPool
 
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.handoff import HandoffPackage, RunControl
-from agentnexus.domain.models import Checkpoint, ProviderAttempt, Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage
+from agentnexus.domain.models import (
+    AntigravityProbe, Checkpoint, ClaudeProbe, CopilotProbe, CursorProbe, ProviderAttempt,
+    Run, RunRecord, Task, TaskStatus, TestRun, TokenUsage,
+)
 
 
 class SqliteRunStore:
@@ -117,6 +120,28 @@ class SqliteRunStore:
             data = connection.execute(text("SELECT data FROM handoff_packages WHERE id = :id"),
                                       {"id": package.id}).scalar_one()
             return HandoffPackage.model_validate_json(data)
+
+    def save_claude_probe(self, probe: ClaudeProbe) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO claude_probes (id, provider_id, data) VALUES (:id, :provider_id, :data)"),
+                {"id": probe.id, "provider_id": probe.provider_id, "data": probe.model_dump_json()},
+            )
+
+    def save_provider_probe(self, probe: ClaudeProbe | AntigravityProbe | CursorProbe | CopilotProbe) -> None:
+        if isinstance(probe, ClaudeProbe):
+            self.save_claude_probe(probe)
+            return
+        statement = {
+            CursorProbe: "INSERT INTO cursor_probes (id, provider_id, data) VALUES (:id, :provider_id, :data)",
+            AntigravityProbe: "INSERT INTO antigravity_probes (id, provider_id, data) VALUES (:id, :provider_id, :data)",
+            CopilotProbe: "INSERT INTO copilot_probes (id, provider_id, data) VALUES (:id, :provider_id, :data)",
+        }[type(probe)]
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(statement),
+                {"id": probe.id, "provider_id": probe.provider_id, "data": probe.model_dump_json()},
+            )
 
     @contextmanager
     def latest_for_projection(self) -> Iterator[RunRecord | None]:

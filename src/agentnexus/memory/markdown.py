@@ -64,6 +64,14 @@ def _render(record: RunRecord) -> str:
         lines.extend(["\n## Model result\n", _code(run.result.summary)])
     if record.provider_attempts:
         lines.extend(["\n## Provider attempts\n", _attempt_details(record)])
+    if run.workspace_verification is not None:
+        evidence = run.workspace_verification
+        lines.extend([
+            "\n## Workspace verification\n",
+            f"Git scope verified `{evidence.git_verified}` · Tests passed `{evidence.tests_passed}`",
+            "\nAssigned paths\n", _items(evidence.allowed_paths),
+            "\nObserved changes\n", _items(evidence.changed_paths),
+        ])
     lines.extend([
         "\n## Changed files\n",
         _items(checkpoint.changed_paths),

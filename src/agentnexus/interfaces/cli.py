@@ -15,6 +15,10 @@ from agentnexus.agents.registry import AgentRegistry
 from agentnexus.application.continuation import approve as approve_run
 from agentnexus.application.continuation import can_reuse_result, external_delta, set_status
 from agentnexus.application.run import run_goal
+from agentnexus.coding_tools.antigravity import AntigravityCli
+from agentnexus.coding_tools.claude import ClaudeCode
+from agentnexus.coding_tools.copilot import CopilotCli
+from agentnexus.coding_tools.cursor import CursorAgent
 from agentnexus.domain.errors import AgentNexusError, ProviderUnavailable
 from agentnexus.domain.models import RunRecord, TaskStatus
 from agentnexus.harness.tools import ToolGateway
@@ -23,7 +27,9 @@ from agentnexus.interfaces.continuation import (
 )
 from agentnexus.memory.sqlite import SqliteRunStore
 from agentnexus.orchestration.workflow import load_workflow
-from agentnexus.providers.config import CompatibleProfile, load_profiles, select_provider
+from agentnexus.providers.config import (
+    AntigravityProfile, ClaudeProfile, CompatibleProfile, CopilotProfile, CursorProfile, load_profiles, select_provider,
+)
 from agentnexus.workspace.bootstrap import initialize_workspace
 from agentnexus.workspace.config import load_config
 from agentnexus.workspace.git import GitWorkspace, STATE_DATABASE, STATE_DIRECTORY, STATE_FILES
@@ -70,7 +76,7 @@ def run(
             model_provider = UnavailableProvider(provider, "Manual continuation requested.")
         else:
             try:
-                model_provider = select_provider(target, provider)
+                model_provider = select_provider(target, provider, record_probe=store.save_provider_probe)
             except ProviderUnavailable as exc:
                 model_provider = UnavailableProvider(provider, str(exc))
         tests = ToolGateway(target, "harness", test_command=test_command) if test_command else None
@@ -85,9 +91,12 @@ def run(
         elif record.task.status == TaskStatus.paused:
             _publish_paused(target, store, record)
         elif record.run.provider_error in RECOVERABLE_FAILURES:
-            if isinstance(model_provider, UnavailableProvider) and record.task.status == TaskStatus.failed:
-                record = set_status(record, TaskStatus.handoff_required, store)
-            record = continue_run(target, store, config, record, fallback=True, deadline=deadline)
+            if isinstance(load_profiles(target).get(provider), (CursorProfile, CopilotProfile)):
+                record = park_for_handoff(target, store, record)
+            else:
+                if isinstance(model_provider, UnavailableProvider) and record.task.status == TaskStatus.failed:
+                    record = set_status(record, TaskStatus.handoff_required, store)
+                record = continue_run(target, store, config, record, fallback=True, deadline=deadline)
     _report_record(record)
 
 
@@ -238,6 +247,27 @@ def list_providers(workspace: WorkspaceOption = Path(".")) -> None:
                "model": profile.model if isinstance(profile, CompatibleProfile) else None}
               for profile in profiles.values()]
     typer.echo(json.dumps(result, indent=2))
+
+
+@providers.command("probe")
+def probe_provider(provider: str, workspace: WorkspaceOption = Path(".")) -> None:
+    """Probe a configured coding CLI profile and save safe metadata."""
+    with _command_errors():
+        target, store = _open_target(workspace)
+        profile = load_profiles(target).get(provider)
+        if isinstance(profile, CursorProfile):
+            result = CursorAgent(target, provider).probe
+        elif isinstance(profile, CopilotProfile):
+            result = CopilotCli(target, provider).probe
+        elif isinstance(profile, (ClaudeProfile, AntigravityProfile)):
+            factory = ClaudeCode if isinstance(profile, ClaudeProfile) else AntigravityCli
+            result = factory(target, provider).probe
+        else:
+            raise AgentNexusError(f"'{provider}' is not a configured Claude Code, Antigravity, Cursor, or Copilot profile.")
+        store.save_provider_probe(result)
+        _echo(result.model_dump(mode="json"))
+    if result.status != "ready":
+        raise typer.Exit(1)
 
 
 def _run_store(workspace: GitWorkspace) -> SqliteRunStore:
