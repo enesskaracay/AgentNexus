@@ -229,22 +229,26 @@ class _ActiveRun:
             raise AgentNexusError("This workflow needs a configured test command.")
         self.budget.remaining_seconds()
         verification = self.record.run.workspace_verification
+        before = _capture(self.workspace, self.record.task)
         attempt = TestRun(id=uuid4().hex, command=list(tests.command), started_at=datetime.now(UTC),
-                          private_output=verification is not None)
+                          started_digest=before.fingerprint.digest, private_output=verification is not None)
         self.record.test_run = attempt
-        self.checkpoint()
+        self.checkpoint(before)
 
         result = tests.run_tests(attempt, self.budget.remaining_seconds())
         self.record.test_run = result
-        observed = self.workspace.capture()[0] if verification is not None else None
-        if observed is not None and observed.digest != self.record.checkpoint.fingerprint.digest:
-            raise ProviderFailure(ProviderErrorCode.permission_denied, "The test command changed the verified Git workspace.")
+        observed = self.workspace.capture()[0]
+        if observed.digest != before.fingerprint.digest:
+            result.error = "Workspace changed during tests. Resume to verify the current changes."
+            if verification is not None:
+                raise ProviderFailure(ProviderErrorCode.permission_denied, result.error)
+            raise AgentNexusError(result.error)
         if result.error is not None:
             raise AgentNexusError(result.error)
         if result.exit_code != 0:
             raise AgentNexusError(f"Test command failed with exit code {result.exit_code}.")
         self.budget.remaining_seconds()
-        result.verified_digest = (observed or self.workspace.capture()[0]).digest
+        result.verified_digest = observed.digest
 
     def record_error(self, message: str) -> None:
         run = self.record.run

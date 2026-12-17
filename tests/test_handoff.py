@@ -267,3 +267,20 @@ def test_missing_codex_publishes_manual_package(workspace: Path, monkeypatch: py
     record = get_record(cli(workspace, "run", "Continue this goal", "--provider", "codex"))
     assert record.task.status == TaskStatus.handoff_required
     assert "Copyable continuation prompt" in (workspace / "HANDOFF.md").read_text(encoding="utf-8")
+
+
+def test_legacy_passing_test_requires_new_start_evidence(demo: Path) -> None:
+    initial = get_record(cli(demo, "run", "Add task priority"))
+    run_id = initial.run.id
+    store = SqliteRunStore(demo / ".agentnexus/state.sqlite")
+    with store.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE test_runs SET data = json_remove(data, '$.started_digest') WHERE id = ?",
+            (initial.test_run.id,),
+        )
+    assert not json.loads(cli(demo, "review", run_id).stdout)["approval_current"]
+    assert cli(demo, "approve", run_id).exit_code == 1
+    resumed = get_record(cli(demo, "resume", run_id))
+    assert resumed.test_run.id != initial.test_run.id
+    assert resumed.test_run.started_digest == resumed.test_run.verified_digest == resumed.checkpoint.fingerprint.digest
+    assert get_record(cli(demo, "approve", run_id)).task.status == TaskStatus.completed

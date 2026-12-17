@@ -39,7 +39,7 @@ def test_is_current(record: RunRecord, fingerprint: WorkspaceFingerprint, comman
         return False
     if command is not None and tuple(test.command) != command:
         return False
-    return (test.verified_digest or record.checkpoint.fingerprint.digest) == fingerprint.digest
+    return test.started_digest == test.verified_digest == fingerprint.digest
 
 
 def can_reuse_result(record: RunRecord, fingerprint: WorkspaceFingerprint, command: tuple[str, ...]) -> bool:

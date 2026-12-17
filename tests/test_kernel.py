@@ -202,8 +202,8 @@ def test_only_waiting_task_can_be_completed(status: TaskStatus) -> None:
     assert transition(TaskStatus.waiting_for_approval, TaskStatus.completed) == TaskStatus.completed
 
 
-@pytest.mark.parametrize("passes", [True, False])
-def test_cli_persists_real_pytest_output_and_projects_handoff(repo: Path, passes: bool) -> None:
+@pytest.mark.parametrize(("passes", "creates_file"), [(True, False), (False, False), (True, True)])
+def test_cli_persists_real_pytest_output_and_projects_handoff(repo: Path, passes: bool, creates_file: bool) -> None:
     cli(repo, "init")
     target = repo / ".agentnexus"
     test_command = [sys.executable, "-B", "-X", "utf8", "-m", "pytest", "-q", "-s", "-p",
@@ -212,6 +212,9 @@ def test_cli_persists_real_pytest_output_and_projects_handoff(repo: Path, passes
     manual_handoff = b"# Existing handoff\r\nKeep these notes.\r\n"
     if not passes:
         (repo / "HANDOFF.md").write_bytes(manual_handoff)
+    # A stable pre-existing artifact and a newly created artifact exercise both evidence outcomes.
+    if not creates_file:
+        (repo / "actual-test-created.txt").write_text("Ran here", encoding="utf-8")
     (repo / "test_target.py").write_text(f"""
 from pathlib import Path
 import sqlite3
@@ -228,11 +231,11 @@ def test_target():
 """, encoding="utf-8")
 
     result = cli(repo, "run", "Verify the target", check=False)
-    assert result.returncode == (0 if passes else 1), result.stderr
+    assert result.returncode == (0 if passes and not creates_file else 1), result.stderr
     record = RunRecord.model_validate_json(result.stdout)
-    expected_status = TaskStatus.waiting_for_approval if passes else TaskStatus.failed
+    expected_status = TaskStatus.waiting_for_approval if passes and not creates_file else TaskStatus.failed
     assert record.task.status == expected_status
-    assert record.checkpoint.remaining_steps == ([] if passes else ["run_tests"])
+    assert record.checkpoint.remaining_steps == ([] if passes and not creates_file else ["run_tests"])
     assert "actual-test-created.txt" in record.checkpoint.changed_paths
     assert record.test_run is not None
     assert record.test_run.exit_code == (0 if passes else 1)
