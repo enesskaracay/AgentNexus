@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 - 2026-12-17
 
 - Require matching start and verified Git fingerprints for test-backed approval across all providers. Existing runs can be revalidated in place.
 - Seed a test-only verify workflow on initialization and show how to configure its trusted command.
