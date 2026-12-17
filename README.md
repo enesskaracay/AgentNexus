@@ -10,7 +10,37 @@ Aşağıdaki mesajı Git ve terminal erişimi olan bir kodlama ajanına kopyalay
 
 TaskFlow demosu geçici bir Git deposunda çalışır. Canlı Codex → Antigravity devrini denemek için aşağıdaki Windows demo kılavuzunu kullanın.
 
-[Manuel kurulum ve anahtarsız demolar](#windows-kurulumu-ve-anahtarsız-demolar) · [Canlı Windows devir demosu](#windows-demosu--canlı-codex--antigravity-devri)
+[Yerel Web Kontrol Merkezi](#yerel-web-kontrol-merkezi) · [Manuel kurulum ve anahtarsız demolar](#windows-kurulumu-ve-anahtarsız-demolar) · [Canlı Windows devir demosu](#windows-demosu--canlı-codex--antigravity-devri)
+
+## Yerel Web Kontrol Merkezi
+
+Mevcut Python ortamında web bağımlılıklarını kurun. `--workspace` ile güvendiğiniz bir Git deposunu seçin. Daha önce başlatmadıysanız hedefte bir kez `init` çalıştırın. Hedef deponun bir başlangıç commit’i olmalı.
+
+```powershell
+python -m pip install -e '.[ui]'
+agentnexus init --workspace '<hedef-repo>'
+agentnexus ui --workspace '<hedef-repo>'
+```
+
+Terminalde gösterilen `http://127.0.0.1:8765` adresini tarayıcıda açın. `--port` ile farklı bir yerel port seçebilirsiniz. HTML, CSS ve JavaScript paketle birlikte gelir. Kontrol Merkezi her açılışta tek bir depo seçer ve o deponun CLI ile ortak SQLite geçmişini gösterir.
+
+**New task** ile alttaki görev girişine geçin. Açıklamayı yazın, hedef depodaki bir workflow ve sağlayıcı seçin, ardından **Run** düğmesine basın. `fake` çevrimdışı örnek değerlendirme verir. Dosya düzenlemelerini workflow yapar ve testleri yerel test komutu çalıştırır. Orta alanda görev isteği, değerlendirme ve rol bazında adımlar görünür. **Context Handoff** iki ardışık sağlayıcı denemesinin profilleri farklı olduğunda gösterilir.
+
+Sağ üstteki panel düğmesi kanıtları açar. **Changes** güncel Git değişikliklerini ve checkpoint’i, **Tests** kayıtlı komutu, çıktıyı ve çıkış kodunu gösterir. **Handoff → Create handoff** devir belgesini yayımlar ve kopyalanabilir devam istemini açar. **Approve**, görev onay bekliyor ve kanıt güncelse üç sekmenin altında da görünür. Dış düzenlemeden sonra **Changes** sekmesindeki yenile düğmesini, ardından **Revalidate** işlemini kullanın.
+
+TaskFlow’u kendi deponuzdan ayrı bir kopyada deneyebilirsiniz. Geliştirme ve MCP testleri için `.[dev,mcp,ui]` bağımlılıklarını kurun, ardından AgentNexus kökünde şu komutları çalıştırın.
+
+```powershell
+$demo = Join-Path $env:TEMP ('agentnexus-ui-' + [guid]::NewGuid().ToString('N'))
+python -B -c "import sys; from pathlib import Path; sys.path.insert(0, 'examples/taskflow'); from run_demo import prepare_demo; prepare_demo(Path(sys.argv[1]))" $demo
+agentnexus ui --workspace $demo
+```
+
+Arayüzde `task-priority` ve `fake` seçin. Tamamlanan çalıştırmanın **Evidence** panelinde beş pytest testi ve güncel onay kanıtı görünür.
+
+Demodan alınan [masaüstü görünümü](docs/screenshots/taskflow-completed.png), [test kanıtı](docs/screenshots/taskflow-tests.png) ve [mobil görünüm](docs/screenshots/taskflow-mobile.png).
+
+Arayüzün tarayıcı regresyonlarını çalıştırmak için Node.js'in erişebildiği bir Playwright kurulumu ve Chromium gerekir. İsteğe bağlı `AGENTNEXUS_TEST_CHROMIUM` değişkeniyle kurulu Chrome'un yürütülebilir dosyasını seçebilirsiniz. `python -m pytest tests/test_web_browser.py -q` komutu her senaryo için ayrı bir TaskFlow kopyası hazırlar.
 
 ## Windows kurulumu ve anahtarsız demolar
 

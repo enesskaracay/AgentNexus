@@ -106,7 +106,6 @@ def load_workflow(
 
 
 def _select_recipe(workspace: GitWorkspace, goal: str, workflow_id: str | None) -> WorkflowRecipe | None:
-    directory = workspace.managed_path(WORKFLOWS_DIRECTORY)
     if workflow_id is not None:
         try:
             WORKFLOW_ID.validate_python(workflow_id)
@@ -117,18 +116,20 @@ def _select_recipe(workspace: GitWorkspace, goal: str, workflow_id: str | None) 
         except FileNotFoundError as exc:
             raise AgentNexusError(f"Unknown workflow '{workflow_id}'.") from exc
 
-    if directory.exists() and not directory.is_dir():
-        raise AgentNexusError(f"Expected a workflow directory at {directory}.")
     wanted = _normalize_goal(goal)
-    matches = []
-    for entry in sorted(directory.glob("*.yaml")):
-        recipe = _read_recipe(workspace, entry.stem)
-        if wanted and any(wanted == _normalize_goal(alias) for alias in recipe.goals):
-            matches.append(recipe)
+    matches = [recipe for recipe in list_workflows(workspace)
+               if wanted and any(wanted == _normalize_goal(alias) for alias in recipe.goals)]
     if len(matches) > 1:
         names = ", ".join(recipe.id for recipe in matches)
         raise AgentNexusError(f"Goal matches multiple workflows ({names}). Choose one with --workflow.")
     return matches[0] if matches else None
+
+
+def list_workflows(workspace: GitWorkspace) -> list[WorkflowRecipe]:
+    directory = workspace.managed_path(WORKFLOWS_DIRECTORY)
+    if directory.exists() and not directory.is_dir():
+        raise AgentNexusError(f"Expected a workflow directory at {directory}.")
+    return [_read_recipe(workspace, entry.stem) for entry in sorted(directory.glob("*.yaml"))]
 
 
 def _read_recipe(workspace: GitWorkspace, workflow_id: str) -> WorkflowRecipe:

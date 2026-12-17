@@ -30,6 +30,7 @@ def run_goal(
     workflow: PlannedWorkflow | None = None,
     on_checkpoint: Callable[[], None] | None = None,
     stop_requested: Callable[[str], bool] | None = None,
+    run_id: str | None = None,
 ) -> RunRecord:
     goal = goal.strip()
     if not goal:
@@ -46,7 +47,7 @@ def run_goal(
     record = RunRecord(
         task=task,
         run=Run(
-            id=uuid4().hex, task_id=task.id, provider_id=provider.id,
+            id=run_id or uuid4().hex, task_id=task.id, provider_id=provider.id,
             started_at=datetime.now(UTC), finished_at=None, workflow=plan,
         ),
         transitions=[TaskStatus.pending, initial_status],

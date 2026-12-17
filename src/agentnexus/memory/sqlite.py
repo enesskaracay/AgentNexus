@@ -143,6 +143,13 @@ class SqliteRunStore:
                                       {"id": package.id}).scalar_one()
             return HandoffPackage.model_validate_json(data)
 
+    def latest_handoff(self, run_id: str) -> HandoffPackage | None:
+        with self.engine.connect() as connection:
+            data = connection.execute(text("""
+                SELECT data FROM handoff_packages WHERE run_id = :id ORDER BY rowid DESC LIMIT 1
+            """), {"id": run_id}).scalar_one_or_none()
+            return HandoffPackage.model_validate_json(data) if data is not None else None
+
     def save_claude_probe(self, probe: ClaudeProbe) -> None:
         with self.engine.begin() as connection:
             connection.execute(

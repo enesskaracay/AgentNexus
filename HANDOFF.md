@@ -2,9 +2,18 @@
 
 ## Görev ve kapsam
 
-AgentNexus’u Cursor’un başlattığı mimariye göre aşama aşama geliştir. Kullanıcı sonraki ajanın devralabileceği güncel bir Markdown kaydı istedi. Cursor tesliminden sonraki adım GitHub Copilot CLI ile sınırlı.
+AgentNexus, görevleri rollere ve izinli araçlara göre yürüten Python tabanlı bir coding-agent orkestrasyon projesidir. İlk sürüm 0.1.0 tamamlandı. Bu dosya doğrulanmış mimariyi, testleri ve açık canlı sağlayıcı kontrollerini kaydeder. Tarihsel aşama notları geçmiş ilerlemeyi anlatır; aşağıdaki hesaplar arası devir ve güncel sıradaki adım bölümleri esas alınmalıdır.
 
-Depodaki mimari uygulama için [iş akışı planlayıcısına](src/agentnexus/orchestration/workflow.py) bakın. Buradaki kayıt, çalışma alanında doğrulanan ilerlemeyi gösterir.
+## Başka ChatGPT Plus hesabıyla devralma · 16 Aralık 2026
+
+- Bu sohbetin geçmişi başka ChatGPT hesabına otomatik aktarılmaz. Proje bağlamı için önce bu dosyayı, sonra [ana README’yi](README.md) okuyun. Mimari gerektiğinde [workflow planlayıcısını](src/agentnexus/orchestration/workflow.py) inceleyin.
+- Şu anki Git durumu: `main` dalının HEAD’i `0e2cb3d` ve `origin/main` ile eşit. Bu handoff güncellemesi commit edilmedi; çalışma ağacındaki tek değişiklik `HANDOFF.md`. `pyproject.toml` sürümü `0.1.0`. GitHub deposu private kalıyor.
+- Yeni hesap aynı bilgisayardaki yerel kopyayı kullanabiliyorsa onu açıp önce `git status --short --branch` çalıştırsın ve var olan değişiklikleri korusun. Yeni klon gerekiyorsa kullanıcı mevcut GitHub hesabıyla private depoya erişim sağlamalıdır. ChatGPT Plus erişimi GitHub repo izni vermez. Repo görünürlüğünü değiştirmeyin.
+- Kullanıcı henüz sonraki kodlama görevini belirtmedi. Devir notlarını okuyup mevcut durumu özetleyin, ardından kullanıcıdan sıradaki somut görevi alın. Varsayılan olarak 0.1.0 kapsamını genişletmeyin.
+
+Yeni hesapta başlangıç mesajı olarak bunu kopyalayabilirsiniz:
+
+> AgentNexus projesine bu depodan devam edeceğim. Önce HANDOFF.md’yi ve README.md’yi oku. Yerel kopya açıksa git durumunu kontrol et ve mevcut değişiklikleri koru; private GitHub deposuna erişim yoksa benden mevcut hesabımla erişim sağlamamı iste. HANDOFF.md’deki doğrulanmış durumu ve açık işleri kısaca özetle. Proje 0.1.0 olarak bırakıldı; henüz yeni bir kodlama görevi vermedim, bu yüzden değişiklik yapmadan benden sıradaki görevi bekle. Depoyu public yapma.
 
 ## Son doğrulanan durum
 
@@ -377,12 +386,11 @@ command = ["python", "-m", "pytest", "-q"]
 
 ## Sıradaki adım
 
-- Canlı Codex → Antigravity devri 25.000 tokenlık geçici koşuda tamamlandı. Varsayılan 8.000 tokenlık koşuda geçiş açık. Önceki 8.000 tokenlık denemede Codex sonrasında kalan 3.602 token için ön kontrol Antigravity çağrısını engelledi.
-- Önceki 57.356 tokenlık özgün checkpoint’in kullanım defteri korunuyor. Tamamlanmış değerlendirme yeniden kullanıldığında ikinci bir model çağrısı yapılmadığını raporda belirt.
-- GitHub Copilot CLI oturumu açıldıktan sonra `providers probe copilot` ve test komutu yapılandırılmış bir geçici TaskFlow deposunda küçük bir devir çalıştır. Gerçek hesap kotası ile model çıktısını dublör sonuçlarından ayrı kaydet.
-- Cursor Agent oturumu doğrulandığında test komutu ayarlanmış geçici TaskFlow deposunda küçük bir `resume --provider cursor` çalıştır ve gerçek Ask sonuç akışını doğrula.
-- Antigravity’nin taşınabilir checkpoint devri ve terminal JSON yanıtı canlı doğrulandı. Aynı Antigravity konuşmasının `--conversation` ile devamında adım bazlı sayaçlar ve gerçek kota kesintisi açık.
-- Claude Code için [canlı demo doğrulaması](examples/taskflow/README.md#with-claude-code-installed) açık. Kurulu ve oturum açılmış bir Claude CLI gerektiriyor.
+Bu devir için bekleyen yeni bir kodlama talebi yok. Kullanıcı yeni hedefi belirlediğinde önce temiz/korunması gereken Git durumunu kontrol et ve görevi o kapsamla sınırla.
+
+İleride canlı sağlayıcı doğrulaması istenirse açık kalanlar: Antigravity’nin aynı yerel konuşmayı sürdürmesi ve gerçek kota kesintisi; varsayılan 8.000 token bütçesinde başarılı Codex → Antigravity geçişi; oturum açılmış Claude Code, Cursor Agent ve GitHub Copilot CLI ile uçtan uca gerçek görev devri. Dublör sonuçlarını canlı doğrulama olarak raporlama.
+
+Kullanıcı ileride public yayın isterse önce lisans kararını ve `v0.1.0` etiketinin gerekip gerekmediğini netleştir. Şu an repo private; bu handoff güncellemesi commit veya push için talimat değildir.
 
 ## Güncelleme kuralı
 

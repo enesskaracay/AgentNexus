@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="agentnexus-session" content="__SESSION_TOKEN__">
+  <title>AgentNexus</title>
+  <link rel="stylesheet" href="/assets/control.css"><script src="/assets/control.js" defer></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="i-logo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 21 10 3h6L7 21zm13-12 9 12h-7l-5-7z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-4-14-3 18"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m13 6-6 6 6 6m6-12-6 6 6 6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10m0-3c8 0 12-1 12-5"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4"/></symbol>
+  <symbol id="i-test" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v7l-6 9q-.7 2 2 2h12q2.7 0 2-2l-6-9V3M7 15h10"/></symbol>
+  <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M3 8h16l-4-4m6 12H5l4 4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v1"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 8m1-14v6h-6"/></symbol>
+  <symbol id="i-budget" viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4"/></symbol>
+  <symbol id="i-workflow" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v9h9"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h7l2 3h9v11H3z"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="m10 3-3 18m10-18-3 18M4 9h16M3 15h16"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></symbol>
+</defs></svg>
+<div class="studio">
+  <aside id="sidebar" aria-label="Task history">
+    <header class="brand"><span><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>AgentNexus</span><button class="icon-button" id="close-history" type="button" title="Collapse task history" aria-label="Collapse task history" aria-controls="sidebar"><svg class="icon" aria-hidden="true"><use href="#i-left"></use></svg></button></header>
+    <div class="side-controls"><h2>Workspace</h2><div class="workspace-field"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span id="workspace">Connecting…</span></div>
+      <button class="primary" id="new-task" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>New task</button></div>
+    <h2 class="history-heading">Task history</h2>
+    <ul id="history"><li class="muted">Loading tasks…</li></ul>
+  </aside>
+  <header class="topbar">
+    <button class="icon-button" id="open-history" type="button" title="Open task history" aria-label="Open task history" aria-controls="sidebar" hidden><svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg></button>
+    <div class="project"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg><h1 id="project">Workspace</h1></div>
+    <div class="top-actions">
+      <span class="budget" id="budget" hidden></span>
+      <span id="run-status" class="status" hidden></span>
+      <button id="pause" hidden><svg class="icon" aria-hidden="true"><use href="#i-pause"></use></svg>Pause</button>
+      <div id="continue-controls" hidden><label class="sr" for="resume-provider">Continuation provider</label>
+        <select id="resume-provider"><option value="">Automatic selection</option></select><button id="resume"><svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg>Resume</button></div>
+      <button class="icon-button" id="toggle-evidence" type="button" title="Toggle evidence panel" aria-label="Toggle evidence panel" aria-controls="evidence" aria-expanded="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-panel"></use></svg></button>
+    </div>
+  </header>
+  <main>
+    <div class="stream" id="stream">
+      <section id="empty" class="empty" hidden><span class="empty-logo"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span><h2>Start a new task</h2><p>Choose a workflow and describe what you want to run.</p></section>
+      <article id="run" hidden>
+        <div class="message"><span class="avatar user"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg></span><div class="message-body">
+          <header><strong>You</strong><time id="started"></time></header><p class="bubble" id="run-goal"></p></div></div>
+        <div class="message"><span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span><div class="message-body">
+          <header><strong>AgentNexus</strong><span class="provider-label" id="provider-name"></span></header>
+          <div id="attempts"></div>
+          <section class="assessment" id="model-result" hidden><h3><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>Assessment</h3><div id="model-summary"></div></section>
+          <ol id="steps" class="timeline"></ol>
+          <div id="checkpoint-line" class="checkpoint-line"></div>
+          <div id="handoff-line"></div>
+          <p id="run-error" class="notice" hidden></p>
+        </div></div>
+        <div class="message resolution" id="resolution" hidden><span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span><div class="message-body">
+          <header><strong id="resolution-title"></strong><time id="approval-time"></time></header>
+          <div id="resolution-content"></div></div></div>
+      </article>
+    </div>
+    <div class="composer-wrap"><p id="notice" class="notice" role="status" hidden></p>
+      <form id="task-form"><label class="sr" for="goal">Task description</label>
+        <textarea id="goal" name="goal" rows="2" required maxlength="4000" placeholder="Describe a task to run with a workflow…"></textarea>
+        <div class="toolbar"><label><svg class="icon" aria-hidden="true"><use href="#i-workflow"></use></svg><span>Workflow</span><select id="workflow" required></select></label>
+          <label><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span>Provider</span><select id="provider" required></select></label>
+          <button type="submit" id="start" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg>Run</button></div>
+      </form><p id="no-workflow" class="muted" hidden>Define a workflow in this repository to start a task.</p>
+    </div>
+  </main>
+  <aside id="evidence" aria-labelledby="evidence-heading" hidden>
+    <header class="evidence-header"><h2 id="evidence-heading">Evidence</h2><button class="icon-button" id="close-evidence" type="button" title="Close evidence panel" aria-label="Close evidence panel" ><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></header>
+    <div class="tabs" role="tablist" aria-label="Run evidence"><button role="tab" id="tab-changes" aria-controls="pane-changes" aria-selected="true" tabindex="0">Changes</button><button role="tab" id="tab-tests" aria-controls="pane-tests" aria-selected="false" tabindex="-1">Tests</button><button role="tab" id="tab-handoff" aria-controls="pane-handoff" aria-selected="false" tabindex="-1">Handoff</button></div>
+    <div class="panes">
+      <section id="pane-changes" role="tabpanel" aria-labelledby="tab-changes">
+        <p id="git-status" class="muted" role="status"></p>
+        <section class="card" id="files-card" hidden><h3><svg class="icon" aria-hidden="true"><use href="#i-branch"></use></svg>Changed files <span id="file-count" class="count"></span></h3><ul id="dirty-paths"></ul></section>
+        <section class="card" id="diff-card" hidden><h3><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Git summary</h3><pre id="git-diff"></pre></section>
+        <section class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-hash"></use></svg>Verification <button class="icon-button" id="refresh-evidence" type="button" title="Refresh Git evidence" aria-label="Refresh Git evidence" ><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></button></h3>
+          <dl id="git-meta" hidden><dt>Git HEAD</dt><dd id="git-head"></dd><dt>Checkpoint</dt><dd id="evidence-checkpoint"></dd><dt>Approval evidence</dt><dd id="approval-evidence"></dd></dl></section>
+      </section>
+      <section id="pane-tests" role="tabpanel" aria-labelledby="tab-tests" hidden><div class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-test"></use></svg>Saved tests</h3><p id="test-status"></p>
+        <details id="test-details" hidden><summary>Test command</summary><pre id="test-command"></pre></details>
+        <div id="test-stdout-wrap" hidden><h4>Standard output</h4><pre id="test-stdout"></pre></div>
+        <div id="test-stderr-wrap" hidden><h4>Standard error</h4><pre id="test-stderr"></pre></div></div></section>
+      <section id="pane-handoff" role="tabpanel" aria-labelledby="tab-handoff" hidden><div class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-transfer"></use></svg>Manual handoff</h3>
+        <p id="saved-handoff"></p><p id="handoff-next" hidden></p><button id="handoff"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Create handoff</button>
+        <div id="handoff-result" hidden><p id="handoff-path" class="mono"></p><label for="handoff-prompt">Continuation prompt</label><textarea id="handoff-prompt" rows="6" readonly></textarea>
+        <button id="copy-handoff"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>Copy prompt</button></div></div></section>
+    </div>
+    <footer id="evidence-actions" hidden><button id="revalidate" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>Revalidate</button><button id="approve" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Approve</button></footer>
+  </aside>
+</div>
+</body></html>

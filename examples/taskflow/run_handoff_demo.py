@@ -7,11 +7,11 @@ from subprocess import CalledProcessError, run
 import sys
 from xml.etree import ElementTree
 
+from agentnexus.application.operations import manual_handoff, require_run
 from agentnexus.application.run import resume_goal, run_goal
 from agentnexus.domain.errors import AgentNexusError
 from agentnexus.domain.models import RunRecord, TaskStatus
 from agentnexus.harness.tools import ToolGateway
-from agentnexus.interfaces.continuation import manual_handoff, require_run
 from agentnexus.memory.sqlite import SqliteRunStore
 from agentnexus.orchestration.workflow import load_workflow
 from agentnexus.providers.config import select_provider

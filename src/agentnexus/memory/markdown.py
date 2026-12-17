@@ -14,6 +14,21 @@ from agentnexus.workspace.git import GitWorkspace, STATE_DIRECTORY
 OUTPUT_EXCERPT_CHARS = 2000
 
 
+def published_handoff(workspace: GitWorkspace, package: HandoffPackage) -> Path | None:
+    """Locate this package only while its managed projection is still published."""
+    marker = f"Package `{package.id}` · Checkpoint `{package.checkpoint_id}`"
+    for name in HANDOFF_PATHS:
+        try:
+            path = workspace.managed_path(name)
+            if path.is_file() and owns_handoff(path):
+                with path.open(encoding="utf-8") as stream:
+                    if any(line.rstrip() == marker for line in stream):
+                        return path
+        except (AgentNexusError, OSError, UnicodeError):
+            continue
+    return None
+
+
 def write_handoff(workspace: GitWorkspace, record: RunRecord, package: HandoffPackage | None = None) -> Path:
     for name in HANDOFF_PATHS:
         try:

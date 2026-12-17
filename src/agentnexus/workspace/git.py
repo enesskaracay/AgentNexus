@@ -22,13 +22,14 @@ STATE_PATHS = frozenset(f"{STATE_DIRECTORY}/{file}" for file in (*STATE_FILES, L
 
 
 class GitWorkspace:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, env: dict[str, str] | None = None) -> None:
         self.root = root
+        self._env = env
 
     @classmethod
     def discover(cls, path: Path, *, env: dict[str, str] | None = None) -> "GitWorkspace":
         output = _git(path, "rev-parse", "--show-toplevel", env=env)
-        return cls(Path(os.fsdecode(output.rstrip(b"\r\n"))).resolve())
+        return cls(Path(os.fsdecode(output.rstrip(b"\r\n"))).resolve(), env=env)
 
     def managed_path(self, relative_path: str) -> Path:
         relative = Path(relative_path)
@@ -49,7 +50,7 @@ class GitWorkspace:
         return path
 
     def diff_summary(self) -> str:
-        output = _git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--")
+        output = _git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--", env=self._env)
         return output.decode("utf-8", errors="replace").strip()
 
     def git_status(self) -> dict[str, str]:
@@ -71,11 +72,11 @@ class GitWorkspace:
 
     def capture(self) -> tuple[WorkspaceFingerprint, list[str]]:
         try:
-            head = _git(self.root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
+            head = _git(self.root, "rev-parse", "--verify", "HEAD", env=self._env).decode("ascii").strip()
         except AgentNexusError as exc:
             raise AgentNexusError(f"A task needs a target repository with a valid Git HEAD. {exc}") from exc
         status = _git(
-            self.root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"
+            self.root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", env=self._env,
         )
         owned_reports = set()
         for name in HANDOFF_PATHS:
@@ -91,7 +92,7 @@ class GitWorkspace:
         changes = {path: state for path, state in changes.items()
                    if path not in excluded and not path.startswith(temporary_prefix)}
 
-        listed = _git(self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        listed = _git(self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", env=self._env)
         paths = {os.fsdecode(entry) for entry in listed.split(b"\0") if entry} - excluded
         files = {}
         for name in sorted(paths):
@@ -108,7 +109,7 @@ class GitWorkspace:
 
         excluded_paths = [f":(exclude,literal){path}" for path in sorted(excluded)]
         excluded_paths.append(f":(exclude,glob){temporary_prefix}*")
-        index = _git(self.root, "ls-files", "--stage", "-z", "--", ".", *excluded_paths)
+        index = _git(self.root, "ls-files", "--stage", "-z", "--", ".", *excluded_paths, env=self._env)
         index_digest = hashlib.sha256(index).hexdigest()
         snapshot = json.dumps(
             {
