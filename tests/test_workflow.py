@@ -138,7 +138,7 @@ def test_skill_can_be_copied_to_another_target_repository(repo: Path) -> None:
     config = repo / ".agentnexus"
     copyfile(source / "agents/documentation.yaml", config / "agents/documentation.yaml")
     copyfile(source / "skills/readme-usage.yaml", config / "skills/readme-usage.yaml")
-    (config / "workflows").mkdir()
+    (config / "workflows").mkdir(exist_ok=True)
     (config / "workflows/usage.yaml").write_text("""
 id: usage
 steps:
@@ -268,3 +268,28 @@ def test_interrupt_between_roles_preserves_latest_checkpoint_and_handoff(demo: P
     handoff = (demo / "HANDOFF.md").read_text(encoding="utf-8")
     assert interrupted.checkpoint.id in handoff
     assert "Updated taskflow/api.py." in handoff
+
+
+def test_file_changed_after_import_invalidates_passing_tests(demo: Path) -> None:
+    # Collection imports the old code. A separate test process changes the
+    # file only after that import, so no timing assumption is needed.
+    (demo / "tests/test_external_edit.py").write_text(
+        """from pathlib import Path
+from taskflow.api import create_task
+
+def test_loaded_version():
+    source = Path("taskflow/api.py")
+    source.write_text(source.read_text().replace('"open"', '"closed"'))
+    assert create_task("example")["status"] == "open"
+""",
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    args = ["--workspace", str(demo)]
+    result = runner.invoke(app, ["run", "Add task priority", "--workflow", "task-priority", *args])
+    record = RunRecord.model_validate_json(result.stdout)
+    assert record.test_run.exit_code == 0 and "6 passed" in record.test_run.stdout
+    assert '"closed"' in (demo / "taskflow/api.py").read_text()
+    assert not json.loads(runner.invoke(app, ["review", *args]).stdout)["approval_current"]
+    assert runner.invoke(app, ["approve", *args]).exit_code != 0
+    assert record.task.status == TaskStatus.failed

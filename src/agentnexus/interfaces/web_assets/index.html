@@ -67,6 +67,7 @@
           <ol id="steps" class="timeline"></ol>
           <div id="checkpoint-line" class="checkpoint-line"></div>
           <div id="handoff-line"></div>
+          <p class="muted" id="reuse-note" hidden>Resume reuses the saved assessment. No new model call is required.</p>
           <p id="run-error" class="notice" hidden></p>
         </div></div>
         <div class="message resolution" id="resolution" hidden><span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span><div class="message-body">
@@ -76,7 +77,10 @@
     </div>
     <div class="composer-wrap"><p id="notice" class="notice" role="status" hidden></p>
       <form id="task-form"><label class="sr" for="goal">Task description</label>
-        <textarea id="goal" name="goal" rows="2" required maxlength="4000" placeholder="Describe a task to run with a workflow…"></textarea>
+        <textarea id="goal" name="goal" rows="2" required maxlength="4000" placeholder="Describe this run for your task history…"></textarea>
+        <details class="recipe-info"><summary id="workflow-summary">Workflow details</summary>
+          <p>Your description labels the run. The selected workflow defines the steps.</p><p id="workflow-plan"></p></details>
+        <p class="notice" id="test-setup" hidden>Set [tests].command in .agentnexus/config.toml to your trusted test command, then reload.</p>
         <div class="toolbar"><label><svg class="icon" aria-hidden="true"><use href="#i-workflow"></use></svg><span>Workflow</span><select id="workflow" required></select></label>
           <label><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span>Provider</span><select id="provider" required></select></label>
           <button type="submit" id="start" class="primary" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg>Run</button></div>
@@ -94,16 +98,16 @@
         <section class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-hash"></use></svg>Verification <button class="icon-button" id="refresh-evidence" type="button" title="Refresh Git evidence" aria-label="Refresh Git evidence" ><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></button></h3>
           <dl id="git-meta" hidden><dt>Git HEAD</dt><dd id="git-head"></dd><dt>Checkpoint</dt><dd id="evidence-checkpoint"></dd><dt>Approval evidence</dt><dd id="approval-evidence"></dd></dl></section>
       </section>
-      <section id="pane-tests" role="tabpanel" aria-labelledby="tab-tests" hidden><div class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-test"></use></svg>Saved tests</h3><p id="test-status"></p>
+      <section id="pane-tests" role="tabpanel" aria-labelledby="tab-tests" hidden><div class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-test"></use></svg>Saved tests</h3><p id="test-outcome"></p><p id="test-status"></p>
         <details id="test-details" hidden><summary>Test command</summary><pre id="test-command"></pre></details>
-        <div id="test-stdout-wrap" hidden><h4>Standard output</h4><pre id="test-stdout"></pre></div>
-        <div id="test-stderr-wrap" hidden><h4>Standard error</h4><pre id="test-stderr"></pre></div></div></section>
+        <details id="test-stdout-wrap" hidden open><summary>Standard output</summary><pre id="test-stdout"></pre></details>
+        <details id="test-stderr-wrap" hidden open><summary>Standard error</summary><pre id="test-stderr"></pre></details></div></section>
       <section id="pane-handoff" role="tabpanel" aria-labelledby="tab-handoff" hidden><div class="card"><h3><svg class="icon" aria-hidden="true"><use href="#i-transfer"></use></svg>Manual handoff</h3>
-        <p id="saved-handoff"></p><p id="handoff-next" hidden></p><button id="handoff"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Create handoff</button>
+        <p>Create a continuation prompt for an external tool. Provider selection happens on resume.</p><p id="handoff-steps"></p><p id="stale-handoff" hidden>This package is out of date. Create a new handoff before continuing.</p><p id="saved-handoff"></p><p id="handoff-next" hidden></p><button id="handoff"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Create handoff</button>
         <div id="handoff-result" hidden><p id="handoff-path" class="mono"></p><label for="handoff-prompt">Continuation prompt</label><textarea id="handoff-prompt" rows="6" readonly></textarea>
-        <button id="copy-handoff"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>Copy prompt</button></div></div></section>
+        <button id="copy-handoff"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>Copy continuation prompt</button></div></div></section>
     </div>
-    <footer id="evidence-actions" hidden><button id="revalidate" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>Revalidate</button><button id="approve" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Approve</button></footer>
+    <footer id="evidence-actions" hidden><small>Workflow edits are already applied. Approval records your decision without creating a Git commit.</small><button id="revalidate" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>Revalidate</button><button id="approve" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Approve</button></footer>
   </aside>
 </div>
 </body></html>

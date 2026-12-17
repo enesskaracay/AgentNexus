@@ -317,6 +317,7 @@ class TestRun(BaseModel):
     stderr: str = ""
     timed_out: bool = False
     error: str | None = None
+    started_digest: str | None = None
     verified_digest: str | None = None
     private_output: bool = False
 

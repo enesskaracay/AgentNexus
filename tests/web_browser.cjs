@@ -28,6 +28,8 @@ async function exercise(page, origin, scenario, workspace) {
     await item("pause").click();
     await page.waitForFunction(() => document.getElementById("run-status").textContent === "Paused");
     await hidden("approve");
+    await hidden("resume-provider");
+    await visible("reuse-note");
     await item("resume").click();
   }
   if (scenario === "provider-switch") {

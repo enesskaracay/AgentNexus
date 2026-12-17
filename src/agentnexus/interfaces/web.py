@@ -167,10 +167,19 @@ def create_app(service: WorkspaceService, port: int) -> Starlette:
 
     def metadata(request: Request) -> Response:
         target = service.workspace
+        config = load_config(target)
+        profiles = provider_summaries(target)
+        for profile in profiles:
+            probe = service.store.latest_probe(profile["kind"], profile["id"])
+            if probe:
+                profile["probe"] = probe
         return _json({"workspace": {"name": target.root.name, "path": str(target.root)},
-                      "max_tokens": load_config(target).budget.max_tokens,
-                      "providers": provider_summaries(target),
-                      "workflows": [{"id": recipe.id, "goals": recipe.goals} for recipe in list_workflows(target)]})
+                      "max_tokens": config.budget.max_tokens, "test_configured": bool(config.tests.command),
+                      "providers": profiles,
+                      "workflows": [{"id": recipe.id, "goals": recipe.goals,
+                                     "roles": sorted({recipe.orchestrator, *(getattr(s, "agent", "harness") for s in recipe.steps)}),
+                                     "paths": sorted({p for s in recipe.steps for p in getattr(s, "writable_paths", [])}),
+                                     "steps": [s.id for s in recipe.steps], "tests": any(s.kind == "test" for s in recipe.steps)} for recipe in list_workflows(target)]})
 
     def history(request: Request) -> Response:
         return _json({"runs": service.history(HISTORY_LIMIT), "job": request.app.state.jobs.snapshot()})
@@ -180,7 +189,7 @@ def create_app(service: WorkspaceService, port: int) -> Starlette:
         view = _record_view(record, pause_requested=service.store.control(record.run.id).pause_requested)
         package = service.store.latest_handoff(record.run.id)
         view["handoff"] = package.model_dump(mode="json", include={
-            "id", "checkpoint_id", "provider_id", "status", "created_at", "next_step",
+            "id", "checkpoint_id", "provider_id", "status", "created_at", "next_step", "fingerprint",
         }) if package else None
         return _json(view)
 
@@ -284,7 +293,7 @@ def _record_view(record: RunRecord, *, pause_requested: bool = False) -> dict:
     run = record.run.model_dump(mode="json", include={
         "id", "provider_id", "result", "workflow", "error", "approved_at", "started_at", "tokens_used",
     })
-    test = record.test_run.model_dump(mode="json", exclude={"verified_digest"}) if record.test_run else None
+    test = record.test_run.model_dump(mode="json", exclude={"verified_digest", "started_digest"}) if record.test_run else None
     if test is not None:
         for stream in ("stdout", "stderr"):
             if len(test[stream]) > OUTPUT_LIMIT:

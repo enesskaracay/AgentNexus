@@ -87,13 +87,17 @@ class SqliteRunStore:
                 run_id = _latest_id(connection)
             return _load_run(connection, run_id) if run_id is not None else None
 
-    def history(self, limit: int) -> list[RunRecord]:
+    def history(self, limit: int) -> list[dict]:
         self.require_database()
         with self.engine.connect() as connection:
-            connection.exec_driver_sql("BEGIN")
-            ids = connection.execute(text("SELECT id FROM runs ORDER BY rowid DESC LIMIT :limit"),
-                                     {"limit": limit}).scalars().all()
-            return [record for run_id in ids if (record := _load_run(connection, run_id)) is not None]
+            rows = connection.execute(text("""
+                SELECT r.id AS run_id, t.id AS task_id, json_extract(t.data, '$.status') AS status,
+                       json_extract(t.data, '$.goal') AS goal, json_extract(r.data, '$.provider_id') AS provider_id,
+                       coalesce(json_extract(r.data, '$.attempts'), 0) AS attempts,
+                       coalesce(json_extract(r.data, '$.tokens_used'), 0) AS tokens_used
+                FROM runs r JOIN tasks t ON r.task_id = t.id ORDER BY r.rowid DESC LIMIT :limit
+            """), {"limit": limit})
+            return [dict(row) for row in rows.mappings()]
 
     def save_tool_event(self, completion: ToolCompletion, *, hook_failed: bool = False) -> None:
         kind = "tool_hook_failed" if hook_failed else "tool_completed"
@@ -149,6 +153,18 @@ class SqliteRunStore:
                 SELECT data FROM handoff_packages WHERE run_id = :id ORDER BY rowid DESC LIMIT 1
             """), {"id": run_id}).scalar_one_or_none()
             return HandoffPackage.model_validate_json(data) if data is not None else None
+
+    def latest_probe(self, kind: str, provider_id: str) -> dict | None:
+        tables = {"claude": "claude_probes", "cursor": "cursor_probes",
+                  "antigravity": "antigravity_probes", "copilot": "copilot_probes"}
+        if kind not in tables:
+            return None
+        with self.engine.connect() as connection:
+            row = connection.execute(text(f"""
+                SELECT json_extract(data, '$.status') AS status, json_extract(data, '$.checked_at') AS checked_at
+                FROM {tables[kind]} WHERE provider_id = :provider ORDER BY rowid DESC LIMIT 1
+            """), {"provider": provider_id}).mappings().first()
+            return dict(row) if row else None
 
     def save_claude_probe(self, probe: ClaudeProbe) -> None:
         with self.engine.begin() as connection:

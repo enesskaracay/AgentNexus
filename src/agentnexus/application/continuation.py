@@ -39,7 +39,7 @@ def test_is_current(record: RunRecord, fingerprint: WorkspaceFingerprint, comman
         return False
     if command is not None and tuple(test.command) != command:
         return False
-    return (test.verified_digest or record.checkpoint.fingerprint.digest) == fingerprint.digest
+    return test.started_digest == test.verified_digest == fingerprint.digest
 
 
 def can_reuse_result(record: RunRecord, fingerprint: WorkspaceFingerprint, command: tuple[str, ...]) -> bool:
@@ -94,7 +94,8 @@ def approve(record: RunRecord, snapshot: WorkspaceFingerprint, command: tuple[st
     return set_status(record, TaskStatus.completed, store)
 
 
-def build_handoff(record: RunRecord, current: WorkspaceFingerprint, dirty_paths: list[str]) -> HandoffPackage:
+def build_handoff(record: RunRecord, current: WorkspaceFingerprint, dirty_paths: list[str],
+                  command: tuple[str, ...]) -> HandoffPackage:
     plan = record.run.workflow
     test = record.test_run
     pending = set(record.task.remaining_steps)
@@ -114,6 +115,6 @@ def build_handoff(record: RunRecord, current: WorkspaceFingerprint, dirty_paths:
         assigned_paths=assigned_paths, model_summary=record.run.result.summary if record.run.result else None,
         decisions=decisions, test_command=list(test.command) if test else [], test_exit_code=test.exit_code if test else None,
         test_stdout=test.stdout[:2000] if test else "", test_stderr=test.stderr[:2000] if test else "",
-        test_current=test_is_current(record, current, None), errors=errors, next_step=next_step,
+        test_current=test_is_current(record, current, command), errors=errors, next_step=next_step,
         protected_paths=[".git/", ".agentnexus/", "HANDOFF.md", "TASKS.md", "PROGRESS.md", "DECISIONS.md"],
     )

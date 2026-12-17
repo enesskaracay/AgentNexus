@@ -1,7 +1,8 @@
 [project]
 name = "agentnexus"
-version = "0.1.0"
-description = "Model-agnostic multi-agent harness and orchestration framework"
+version = "0.2.0"
+description = "Local Git workflow orchestration with checkpointed test evidence and human approval"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.13,<2",

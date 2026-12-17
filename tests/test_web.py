@@ -1,5 +1,7 @@
 from contextlib import contextmanager
+import json
 import re
+import sys
 from threading import Event
 from time import monotonic, sleep
 
@@ -80,7 +82,7 @@ def test_local_session_validates_host_origin_session_and_request_contract(worksp
 
 def test_taskflow_evidence_handoff_and_stale_approval(demo, monkeypatch):
     with control_center(demo) as (client, service):
-        assert {item["id"] for item in client.get("/api/workspace").json()["workflows"]} == {"task-priority", "readme"}
+        assert {item["id"] for item in client.get("/api/workspace").json()["workflows"]} == {"task-priority", "readme", "verify"}
         run_id = start(client)
         path = f"/api/runs/{run_id}"
         assert wait_for_job(client, run_id)["error"] is None
@@ -173,3 +175,37 @@ def test_web_worker_respects_workspace_lease_owned_outside_web(demo):
         assert "already active" in job["error"]
         assert service.history(10) == []
         assert not (demo / "tests/test_priority.py").exists()
+
+
+def test_verify_duplicate_listings_handoff_resume_and_approve(workspace):
+    recipe = workspace / ".agentnexus/workflows/verify.yaml"
+    recipe.write_text(recipe.read_text() + "# Project-specific note\n")
+    original_recipe = recipe.read_bytes()
+    assert CliRunner().invoke(cli, ["init", "--workspace", str(workspace)]).exit_code == 0
+    assert recipe.read_bytes() == original_recipe
+    source = workspace / "jobs.py"
+    source.write_text("def listings(items):\n    return items\n")
+    (workspace / "test_jobs.py").write_text(
+        "from jobs import listings\ndef test_unique():\n    assert listings(['A', 'A']) == ['A']\n"
+    )
+    command = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    (workspace / ".agentnexus/config.toml").write_text("[tests]\ncommand = " + json.dumps(command))
+    with control_center(workspace) as (client, service):
+        run_id = start(client, workflow="verify", goal="Check duplicate listings")
+        path = f"/api/runs/{run_id}"
+        wait_for_job(client, run_id)
+        first = service.status(run_id)
+        assert first.task.status == "failed" and first.test_run.exit_code == 1
+        assert "1 failed" in first.test_run.stdout
+        assert first.checkpoint.id in client.post(path + "/handoff", json={}).json()["prompt"]
+        fix = "def listings(items):\n    return list(dict.fromkeys(items))\n"
+        source.write_text(fix)
+        assert client.post(path + "/resume", json={}).status_code == 202
+        wait_for_job(client, run_id)
+        review = client.get(path + "/review").json()
+        assert review["test_current"] and review["approval_current"]
+        assert CliRunner().invoke(cli, ["approve", run_id, "--workspace", str(workspace)]).exit_code == 0
+        final = service.status(run_id)
+        assert final.task.status == "completed" and final.test_run.id != first.test_run.id
+        assert "1 passed" in final.test_run.stdout and len(final.provider_attempts) == 1
+        assert source.read_text() == fix and len(service.history(10)) == 1

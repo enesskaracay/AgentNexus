@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from time import monotonic
 
-from agentnexus.application.continuation import approve, build_handoff, can_reuse_result, external_delta, set_status
+from agentnexus.application.continuation import approve, build_handoff, can_reuse_result, external_delta, set_status, test_is_current
 from agentnexus.application.run import resume_goal, run_goal
 from agentnexus.domain.errors import AgentNexusError, ProviderFailure, ProviderUnavailable
 from agentnexus.domain.handoff import HandoffPackage
@@ -120,21 +120,21 @@ class WorkspaceService:
         return require_run(self.store, run_id)
 
     def history(self, limit: int) -> list[dict]:
-        return [{"run_id": item.run.id, "task_id": item.task.id, "status": item.task.status,
-                 "goal": item.task.goal, "provider_id": item.run.provider_id,
-                 "attempts": item.run.attempts, "tokens_used": item.run.tokens_used} for item in self.store.history(limit)]
+        return self.store.history(limit)
 
     def review(self, run_id: str | None) -> dict:
         target = self.workspace
         with workspace_lease(target):
             record = self.status(run_id)
             current, dirty = target.capture()
+            command = tuple(load_config(target).tests.command)
             delta = external_delta(record, current, record.run.provider_id)
             return {"run_id": record.run.id, "checkpoint_id": record.checkpoint.id, "status": record.task.status,
                     "head": current.head, "dirty_paths": dirty,
-                    "diff_summary": target.diff_summary(),
+                    "diff_summary": target.diff_summary(), "untracked": [p for p in dirty if current.path_status.get(p) == "??"],
+                    "fingerprint": current.digest, "test_current": test_is_current(record, current, command),
                     "delta": delta.model_dump(mode="json") if delta else None,
-                    "approval_current": can_reuse_result(record, current, tuple(load_config(target).tests.command)),
+                    "approval_current": can_reuse_result(record, current, command),
                     "test_run": record.test_run.model_dump(mode="json") if record.test_run else None}
 
     def approve(self, run_id: str | None, *, expected_checkpoint: str | None = None) -> RunRecord:
@@ -181,7 +181,7 @@ def project(workspace: GitWorkspace, store: SqliteRunStore, notify: Callable[[st
 
 def manual_handoff(workspace: GitWorkspace, store: SqliteRunStore, record: RunRecord) -> tuple[HandoffPackage, Path]:
     fingerprint, dirty_paths = workspace.capture()
-    package = store.save_handoff(build_handoff(record, fingerprint, dirty_paths))
+    package = store.save_handoff(build_handoff(record, fingerprint, dirty_paths, tuple(load_config(workspace).tests.command)))
     path = write_handoff(workspace, record, package)
     return package, path
 
@@ -241,7 +241,7 @@ def continue_run(
     if override == "manual":
         return park_for_handoff(workspace, store, record, notify)
     candidates = _candidate_ids(workspace, record, override, fallback)
-    package = build_handoff(record, fingerprint, dirty_paths)
+    package = build_handoff(record, fingerprint, dirty_paths, command)
     for candidate in candidates:
         if monotonic() >= deadline:
             break

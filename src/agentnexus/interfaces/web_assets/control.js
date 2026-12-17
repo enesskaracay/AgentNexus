@@ -100,10 +100,12 @@ function notice(message = "", isError = false) {
 function selectRun(id) {
   state.revision += 1;
   state.selected = id;
+  state.unpublished = false;
   state.composing = !id;
   state.record = null;
   element("stream").scrollTop = 0;
   element("resume-provider").value = "";
+  element("handoff-prompt").value = "";
   clearReview();
   element("handoff-result").hidden = true;
   notice();
@@ -210,10 +212,10 @@ function renderActivity(record) {
   const approved = record.task.status === "completed" && record.run.approved_at;
   element("resolution").hidden = !approved && record.task.status !== "waiting_for_approval";
   element("resolution-title").textContent = approved ? "Approval recorded" : "Ready for review";
-  element("approval-time").textContent = approved ? stamp(record.run.approved_at) : "";
+  element("approval-time").textContent = approved ? new Date(record.run.approved_at).toLocaleString() : "";
   element("resolution-content").replaceChildren(approved
     ? document.createTextNode("This workspace checkpoint was approved.")
-    : linkButton("Review evidence", "changes", "panel"));
+    : linkButton("Review & approve", "changes", "panel"));
 }
 
 function render() {
@@ -228,7 +230,7 @@ function render() {
   element("new-task").disabled = !state.ready;
   element("empty").hidden = Boolean(state.selected);
   element("run").hidden = !record && !job?.error;
-  element("start").disabled = !state.ready || !state.workflows.length || !element("provider").value || busy || state.action;
+  element("start").disabled = !state.ready || !state.workflows.length || !element("test-setup").hidden || !element("provider").value || busy || state.action;
   element("no-workflow").hidden = !state.ready || Boolean(state.workflows.length);
   element("toggle-evidence").disabled = !record;
   const visible = Boolean(record && state.showEvidence);
@@ -261,6 +263,9 @@ function render() {
   element("pause").disabled = state.action || record?.pause_requested || (busy && !job);
   element("continue-controls").hidden = !record || !["paused", "handoff_required", "failed", "in_progress", "reviewing"].includes(status) || busy;
   element("resume").disabled = state.action;
+  const reused = Boolean(record?.run.result);
+  element("resume-provider").hidden = element("resume-provider").disabled = reused;
+  element("reuse-note").hidden = !reused || element("continue-controls").hidden;
   const error = job?.error || record?.run.error;
   element("run-error").hidden = !error;
   element("run-error").textContent = error || "";
@@ -292,19 +297,20 @@ function renderEvidence(status, busy) {
     displayedReview = review;
     const assigned = new Set(state.record.run.workflow?.tasks.flatMap(step => step.writable_paths) || []);
     const primary = paths.filter(path => assigned.has(path));
-    const other = primary.length ? paths.filter(path => !assigned.has(path)) : [];
+    const other = paths.filter(path => !assigned.has(path));
+    const untracked = new Set(review?.untracked || []);
     const fileRows = files => files.map(path => {
       const row = node("li");
-      row.append(icon("file"), path);
+      row.append(icon("file"), path, untracked.has(path) ? node("small", "muted", "Untracked") : "");
       return row;
     });
-    element("dirty-paths").replaceChildren(...fileRows(primary.length ? primary : paths));
+    element("dirty-paths").replaceChildren(node("li", "muted", "Task changes (" + primary.length + ")"), ...fileRows(primary));
     if (other.length) {
       const row = node("li", "other-files");
       const details = node("details");
       const files = node("ul");
       files.append(...fileRows(other));
-      details.append(node("summary", "", "Other workspace files (" + other.length + ")"), files);
+      details.append(node("summary", "", "Other workspace changes (" + other.length + ")"), files);
       row.append(details);
       element("dirty-paths").append(row);
     }
@@ -313,13 +319,30 @@ function renderEvidence(status, busy) {
   const result = !test ? "No test run saved." : test.timed_out ? "Timed out." :
     test.exit_code != null ? "Exit code " + test.exit_code : test.finished_at ? "No exit code recorded." : "Tests running…";
   element("test-status").textContent = [result, test?.private_output ? "Output was not saved." : "", test?.error].filter(Boolean).join(" · ");
+  const duration = test?.finished_at ? ((Date.parse(test.finished_at) - Date.parse(test.started_at)) / 1000).toFixed(2) + " s" : "";
+  const outcome = test?.finished_at ? (test.exit_code === 0 && !test.error && !test.timed_out ? "Passed" : "Failed") : "";
+  element("test-outcome").textContent = [outcome, duration,
+    test && review ? (review.test_current ? "Current evidence" : "No current passing evidence") : ""].filter(Boolean).join(" · ");
   element("test-details").hidden = !test;
   element("test-command").textContent = test ? JSON.stringify(test.command) : "";
   for (const stream of ["stdout", "stderr"]) {
-    element("test-" + stream + "-wrap").hidden = !test?.[stream];
+    const section = element("test-" + stream + "-wrap");
+    section.hidden = !test?.[stream];
+    if (test && section.dataset.attempt !== test.id) {
+      section.dataset.attempt = test.id;
+      section.open = (test[stream] || "").length < 1400;
+    }
     element("test-" + stream).textContent = test?.[stream] || "";
   }
   const handoff = state.record.handoff;
+  const stale = handoff && (handoff.checkpoint_id !== state.record.checkpoint_id ||
+    (review && handoff.fingerprint !== review.fingerprint));
+  element("stale-handoff").hidden = !stale && !state.unpublished;
+  element("handoff-result").hidden = !review || Boolean(stale) || !element("handoff-prompt").value;
+  const task = state.record.task;
+  element("handoff-steps").textContent = "Checkpoint " + state.record.checkpoint_id.slice(0, 10) +
+    " · Provider " + state.record.run.provider_id + " · Completed: " + (task.completed_steps.join(", ") || "none") +
+    " · Remaining: " + (task.remaining_steps.join(", ") || "none");
   element("saved-handoff").textContent = handoff ? [
     handoff.provider_id, stamp(handoff.created_at), "checkpoint " + handoff.checkpoint_id.slice(0, 10),
   ].join(" · ") : "No handoff package saved for this task.";
@@ -337,7 +360,7 @@ function openEvidence(tab, focus = false) {
   state.tab = tab;
   render();
   if (focus) element("tab-" + tab).focus();
-  if (tab === "changes" || !state.review) void inspectEvidence();
+  void inspectEvidence();
   if (tab === "handoff") void inspectHandoff();
 }
 
@@ -348,15 +371,18 @@ function showPrompt(result) {
   const root = element("workspace").title;
   path.textContent = absolute.startsWith(root + "\\") || absolute.startsWith(root + "/")
     ? absolute.slice(root.length + 1) : absolute;
+  state.unpublished = !result.prompt && Boolean(state.record?.handoff);
   path.title = absolute;
   element("handoff-prompt").value = result.prompt || "";
   element("handoff-result").hidden = !result.prompt;
+  render();
 }
 
 async function inspectHandoff() {
   const ticket = ++handoffTicket;
   const record = state.record;
   element("handoff-result").hidden = true;
+  element("handoff-prompt").value = "";
   if (!record?.handoff) return;
   try {
     const result = await api(runPath("/handoff"));
@@ -394,6 +420,7 @@ async function refresh() {
     if (changed || job?.running) clearReview();
     state.record = record || null;
     if (changed || packageChanged) {
+      element("handoff-prompt").value = "";
       element("handoff-result").hidden = true;
       if (state.showEvidence && state.tab === "handoff") void inspectHandoff();
     }
@@ -515,7 +542,14 @@ function wireControls() {
   element("workflow").addEventListener("change", () => {
     const goal = element("goal");
     const previous = goal.dataset.suggestion || "";
-    const next = state.workflows.find(({id}) => id === element("workflow").value)?.goals[0] || "";
+    const recipe = state.workflows.find(({id}) => id === element("workflow").value);
+    if (!recipe) return;
+    const next = recipe.goals[0] || recipe.id;
+    element("workflow-summary").textContent = next + " · Fixed workflow";
+    element("workflow-plan").textContent = "Steps: " + recipe.steps.join(" → ") + ". Roles: " + recipe.roles.join(", ") +
+      ". Writable files: " + (recipe.paths.join(", ") || "none") + ". Test step: " + (recipe.tests ? "yes" : "no") + ".";
+    element("test-setup").hidden = !recipe.tests || state.testConfigured;
+    render();
     if (!goal.value || goal.value === previous) goal.value = next;
     goal.dataset.suggestion = next;
   });
@@ -524,7 +558,7 @@ function wireControls() {
     if (result.pause_requested) notice("Pause requested. Execution will stop at a checkpoint.");
     await refresh();
   }));
-  element("resume").addEventListener("click", () => void act(() => resume(element("resume-provider").value || null)));
+  element("resume").addEventListener("click", () => void act(() => resume(element("resume-provider").disabled ? null : element("resume-provider").value || null)));
   element("revalidate").addEventListener("click", () => void act(() => resume(null)));
   element("approve").addEventListener("click", () => void act(async () => {
     try {
@@ -556,7 +590,7 @@ function wireControls() {
 
 async function poll() {
   try {
-    await refresh();
+    if (!document.hidden) await refresh();
   } catch (error) {
     if (!element("notice").textContent) notice(error.message, true);
   } finally {
@@ -568,6 +602,7 @@ async function setup() {
   try {
     const config = await api("workspace");
     state.workflows = config.workflows;
+    state.testConfigured = config.test_configured;
     state.workspace = config.workspace.name;
     state.maxTokens = config.max_tokens;
     const workspace = element("workspace");
@@ -575,10 +610,12 @@ async function setup() {
     workspace.title = config.workspace.path;
     for (const workflow of config.workflows) element("workflow").add(new Option(workflow.id, workflow.id));
     for (const profile of config.providers) {
-      const label = profile.model ? `${profile.id} · ${profile.model}` : profile.id;
+      const label = profile.id === "fake" ? "Fake · Offline demo" :
+        [profile.id, profile.model || profile.kind, profile.probe ? "Last probe: " + readable(profile.probe.status) + " (" + new Date(profile.probe.checked_at).toLocaleDateString() + ")" : "Not probed"].join(" · ");
       element("provider").add(new Option(label, profile.id));
       element("resume-provider").add(new Option(label, profile.id));
     }
+    element("workflow").dispatchEvent(new Event("change"));
     state.ready = true;
     await poll();
   } catch (error) {

@@ -155,3 +155,11 @@ details pre { margin-inline: 0 }
   #start { min-width: auto } #continue-controls select { max-width: 100px }
 }
 
+
+.recipe-info { margin: 4px 12px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere }
+.recipe-info p { margin: 5px 0 }
+#resolution-content button { background: var(--accent); color: white; padding: 7px 12px; border-radius: 6px }
+#evidence-actions { align-items: center; gap: 12px }
+#evidence-actions small { flex: 1; color: var(--muted) }
+#test-outcome { font-weight: 600 }
+#handoff-steps { overflow-wrap: anywhere }

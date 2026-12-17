@@ -18,6 +18,9 @@ DOCUMENTS = {
     f"{STATE_DIRECTORY}/.gitignore": "".join(f"/{name}\n" for name in (*STATE_FILES, LOCK_NAME, f"{HANDOFF_TEMP_PREFIX}*")),
     PROVIDERS_NAME: PROVIDERS_TEMPLATE,
     CONFIG_NAME: CONFIG_TEMPLATE,
+    f"{STATE_DIRECTORY}/workflows/verify.yaml": (
+        "id: verify\ngoals: [Verify current changes]\nsteps:\n  - id: run-tests\n    kind: test\n"
+    ),
 }
 
 
