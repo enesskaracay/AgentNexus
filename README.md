@@ -20,6 +20,20 @@ After a coding session, it can be hard to tell which changes were tested or wher
 - Share a SQLite history between the CLI and the loopback web UI.
 - Review a passing test against the current Git state before approving it.
 
+## Give this repository to your coding agent
+
+Copy this message into a coding tool with Git and terminal access.
+
+> Help me set up AgentNexus from
+> https://github.com/enesskaracay/AgentNexus.
+> Use my existing local copy or clone the repository, then read
+> the README. Ask whether I want to try the offline TaskFlow demo
+> or use my own Git repository. Guide me through setup, running
+> a workflow, reviewing tests, creating a handoff, and approval.
+> If I choose my own repository, ask for its path and test command
+> and explain the files that initialization will create. Preserve
+> existing work and explain any errors.
+
 ## Quick start
 
 From this checkout, use Python 3.11 or newer and Git. In PowerShell:

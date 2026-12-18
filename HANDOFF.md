@@ -1,6 +1,6 @@
 # Maintainer handoff
 
-AgentNexus 0.2.0 is a local release candidate. The application service in `application/operations.py` is the common entry point for CLI and web operations. Keep approval, workspace locking and continuation policy there or in the shared run engine.
+AgentNexus 0.2.0 was published on GitHub on December 17, 2026. The application service in `application/operations.py` is the common entry point for CLI and web operations. Keep approval, workspace locking and continuation policy there or in the shared run engine.
 
 ## Evidence contract
 
